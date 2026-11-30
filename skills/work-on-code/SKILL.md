@@ -71,6 +71,8 @@ the last step mostly confirms.
 - Everything below names ranks, never models. A higher rank than a step names, or a higher effort, only when the user
   asks. Launch every delegate with its rank's model: a Claude subagent without `model:` inherits the session's,
   usually frontier.
+- Delegated builds run at junior rank on the session's own CLI (frontier for hard tier); per-user picks never move
+  them, an optional pick with `builds` still does.
 
 ## Tier: decided once, written in the plan
 
@@ -98,8 +100,10 @@ the last step mostly confirms.
 
 Batch whatever can be batched: a builder and a reviewer who see the whole feature judge how its pieces fit; small
 slices each pay a push check, a verdict and a landing, and hide the shape.
-- Before building, group the planned PRs, ones already designed or filed included, into bundles: one builder, one PR
-  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. About 3,000 changed lines is a soft guide; the owner
+- Before building, group the planned PRs, ones already designed or filed included, into bundles: one PR
+  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. Each item gets a fresh
+  builder on the branch, ending once its item is committed (one carrying finished items rereads them on every call);
+  its brief gives the plan, its item and the commits so far. The last opens the PR; verdict fixes get one more. About 3,000 changed lines is a soft guide; the owner
   prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
@@ -157,10 +161,7 @@ Everything of fast mode, and:
   - Past 300k with auto-compaction off: end the turn asking the user to run `/compact`, with the line to paste: `/compact ` plus `compact.md`'s text; once per threshold, never go on silently. Elsewhere, compact with its text.
   - Claude sessions and agents compact at 300k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
   - A screenshot is costly: take one only to judge visuals, at reduced scale when possible; read state from the accessibility or text tree.
-- **One builder per item.** Each item of a bundle gets a fresh builder on the bundle's branch, which ends once its item
-  is committed: a builder carrying finished items rereads them on every call. Its one-page brief gives the plan, its
-  item and the commits so far; the last one opens the PR, and verdict fixes get one more. A delegated builder runs at
-  junior rank in the session's own CLI, whatever the picks say (frontier for hard tier); its brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
+- **Builders** (one per bundle item, see Bundles): the brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
   after each fix; a stalled builder (no output past its watchdog) is stopped and replaced by a finisher that starts
   from the branch's commits and never rebuilds. Work from test passes: one PR per round, and a pass reported while that
   PR is open folds its fixes into it before the verdict.
