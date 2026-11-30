@@ -167,11 +167,12 @@ Everything of fast mode, and:
   from the branch's commits and never rebuilds. Work from test passes: one PR per round, and a pass reported while that
   PR is open folds its fixes into it before the verdict.
 - **Thin orchestrator** (a session running several builders): it plans, launches and relays; it acts only when woken.
-  - Each open item of the plan's checklist names its dependencies (`needs: <item>`). In-session subagent builders
+  - Each open bundle of the plan's checklist names its dependencies (`needs: <bundle>`). In-session subagent builders
     are light: what loads the machine is what they trigger (checks, app builds, simulators), which the repo's
     heavy-job slot limits; with no such slot, the plan caps them (default 4). Builders launched as local CLI runs
     (`codex exec`, `claude -p`, `pi`) cap at 4.
-  - On every wake, before ending the turn, it launches each item whose dependencies are met, up to any cap.
+  - On every wake, before ending the turn, it launches each bundle whose dependencies are met, up to any cap, and
+    the next item of each bundle whose previous item is committed.
   - In Claude, a session heartbeat (`CronCreate`, every ~30 minutes) wakes it for the same refill: a wake, not a
     status poll, so agents ending together never leave ready work idle. Delete it when the checklist is done.
   - Landing (verdict step 6) is started by one background lander per repo: it runs `land.ts`, has a junior do the
@@ -242,7 +243,9 @@ request or a related cleanup.
    foundation, or open it now as its own task or PR with a complete brief; say which, per item, never as a line of
    prose. **Kept on purpose**: only with a reason the user would accept. A finding is evidence, not an order (above all
    from another CLI): check it against the code before acting; a claim about behavior needs a reachable input. A
-   Blocking item with no reachable input is `Later`: say so in the report, do not fix it.
+   Blocking item with no reachable input is `Later`: say so in the report, do not fix it. Before pushing, the fixer
+   checks every Blocking item and every instance the report lists against its own diff, each fixed (file:line) or
+   why not: a missed instance costs a round.
 4. **At most three review rounds: the full review, then up to two confirms.** After fixing, push and run a confirm
    (intern rank, low effort, any fix size; a repo's reviewer policy binds it too): `cd ~ && bun
    ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> low`. It reads the full
