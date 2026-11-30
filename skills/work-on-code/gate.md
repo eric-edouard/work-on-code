@@ -67,7 +67,7 @@ Set a policy in `.work-on-code.json` at the repo root, for example:
 {"reviewer":{"models":["claude-opus-5-5"],"effort":"medium","publishers":["<login>"]}}
 ```
 
-Add `"design": ["docs/design/**"]` (globs) to name a repo's design paths: a PR changing only them, docs and data needs
+Add `"design": ["docs/design/**"]` (globs) to name a repo's design globs: a PR changing only them, docs and data needs
 no verdict (instructions and the config itself never count). `reviewer` is then optional.
 
 The gate reads the base branch's policy on GitHub. An unreadable policy blocks the merge.
