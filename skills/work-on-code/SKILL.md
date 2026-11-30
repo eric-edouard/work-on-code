@@ -71,7 +71,7 @@ the last step mostly confirms.
 - Everything below names ranks, never models. A higher rank than a step names, or a higher effort, only when the user
   asks. Launch every delegate with its rank's model: a Claude subagent without `model:` inherits the session's,
   usually frontier.
-- Delegated builds run at junior rank on the session's own CLI (frontier for hard tier); per-user picks never move
+- Delegated builds run at junior rank on the session's own CLI (frontier for hard tier, junior for mechanical volume); per-user picks never move
   them, an optional pick with `builds` still does.
 
 ## Tier: decided once, written in the plan
@@ -104,7 +104,7 @@ slices each pay a push check, a verdict and a landing, and hide the shape.
   per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. Its items run one after
   another, each by a fresh builder on the branch that ends once its item is committed (one carrying finished items
   rereads them on every call); its brief gives the plan, its item and the commits so far. With every item committed,
-  the last one opens the PR; verdict fixes get one more. Dependencies (`needs:`) are between bundles, never items. About 3,000 changed lines is a soft guide; the owner
+  whoever made the last commit opens the PR (with `pi` builds, the main session); verdict fixes get one more. Dependencies (`needs:`) are between bundles, never items. About 3,000 changed lines is a soft guide; the owner
   prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
@@ -172,7 +172,7 @@ Everything of fast mode, and:
     heavy-job slot limits; with no such slot, the plan caps them (default 4). Builders launched as local CLI runs
     (`codex exec`, `claude -p`, `pi`) cap at 4.
   - On every wake, before ending the turn, it launches each bundle whose dependencies are met, up to any cap, and
-    the next item of each bundle whose previous item is committed.
+    the next item of each bundle whose previous item is committed and that has no builder running.
   - In Claude, a session heartbeat (`CronCreate`, every ~30 minutes) wakes it for the same refill: a wake, not a
     status poll, so agents ending together never leave ready work idle. Delete it when the checklist is done.
   - Landing (verdict step 6) is started by one background lander per repo: it runs `land.ts`, has a junior do the
