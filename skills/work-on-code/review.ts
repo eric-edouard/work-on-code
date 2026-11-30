@@ -5,7 +5,7 @@
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CODEX_ENV_FLAGS, carries, EFFORTS, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
+import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
 
 /** Confirm rounds after a full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
@@ -24,11 +24,7 @@ async function review() {
   // Bun reads bunfig.toml (preloads) from its working directory: a PR must not run code before this check.
   const cwd = realpathSync(process.cwd());
   if (cwd === dir || cwd.startsWith(`${dir}/`)) throw new Error("start review.ts outside the checkout it reviews");
-  const view = () => {
-    const raw = run(dir, ["gh", "pr", "view", number!, "--json", "url,headRefOid,baseRefOid,baseRefName,body"]);
-    if (!raw) throw new Error("cannot read the PR");
-    return JSON.parse(raw) as Pr & { body: string };
-  };
+  const view = () => JSON.parse(gh(dir, ["pr", "view", number!, "--json", "url,headRefOid,baseRefOid,baseRefName,body"])) as Pr & { body: string };
   const pr = view();
   // The status is posted after a long run: do not start one GitHub's rate limit would throw away.
   const left = run(dir, ["gh", "api", "rate_limit", "-q", ".resources.core | \"\\(.remaining) \\(.reset)\""])?.split(" ");
@@ -130,9 +126,9 @@ async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: s
     throw new Error(`only ${pr.baseRefName} came in since the review of ${prior.reviewed}: nothing to review: land.ts carries the verdict`);
   }
   // A full review below the policy, or whose report is not on this machine (a confirm needs it), may be redone.
-  if (mode || process.env.REVIEW_FULL_AGAIN || !meets(prior.policy, prior.full) ||
+  if (mode || process.env.REVIEW_FULL_AGAIN || prior.full.baseRef !== pr.baseRefName || !meets(prior.policy, prior.full) ||
       !(await Bun.file(join(reports, `${prior.full.reviewed}.md`)).exists())) return prior;
-  throw new Error(`a full review already ran on ${prior.full.reviewed}: run review.ts <checkout> <pr> confirm … on the fixes (two at most), then bring what is still Blocking to the user. A new full review only when the user asks, a confirm said Reshaped: yes, a land review said Base: touches or failed, or the PR was retargeted: rerun with REVIEW_FULL_AGAIN=<which one>`);
+  throw new Error(`a full review already ran on ${prior.full.reviewed}: run review.ts <checkout> <pr> confirm … on the fixes (two at most), then bring what is still Blocking to the user. A new full review only when the user asks, a confirm said Reshaped: yes, or a land review said Base: touches or failed: rerun with REVIEW_FULL_AGAIN=<which one>`);
 }
 
 async function fullPrompt(dir: string, pr: Pr & { body: string }, mergeBase: string) {

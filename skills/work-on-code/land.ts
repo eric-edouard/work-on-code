@@ -7,7 +7,7 @@
 // run again with LAND_BASE_CHECKED=<the sha it printed> (a later base change asks again). LAND_METHOD: merge (default),
 // squash or rebase.
 import { join } from "node:path";
-import { PR_FIELDS, type Pr, proofOf, run, verdictOf } from "./gate";
+import { gh, PR_FIELDS, type Pr, proofOf, run, verdictOf } from "./gate";
 
 const [pr, ...areas] = process.argv.slice(2);
 const dir = process.cwd();
@@ -19,8 +19,11 @@ function fail(why: string, code = 1): never {
 const shown = (cmd: string[], env?: Record<string, string>) =>
   Bun.spawnSync(cmd, { cwd: dir, env: { ...process.env, ...env }, stdio: ["inherit", "inherit", "inherit"] }).exitCode === 0;
 const view = () => {
-  const json = run(dir, ["gh", "pr", "view", pr as string, "--json", `${PR_FIELDS},headRefName`]);
-  return json ? (JSON.parse(json) as Pr & { headRefName: string }) : fail(`cannot read PR ${pr}`);
+  try {
+    return JSON.parse(gh(dir, ["pr", "view", pr as string, "--json", `${PR_FIELDS},headRefName`])) as Pr & { headRefName: string };
+  } catch (e) {
+    return fail(`cannot read PR ${pr}: ${(e as Error).message}`);
+  }
 };
 
 if (!/^\d+$/.test(pr ?? "")) {

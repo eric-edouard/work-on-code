@@ -100,8 +100,10 @@ the last step mostly confirms.
 
 Batch whatever can be batched: a builder and a reviewer who see the whole feature judge how its pieces fit; small
 slices each pay a push check, a verdict and a landing, and hide the shape.
-- Before building, group the planned PRs, ones already designed or filed included, into bundles: one PR per milestone
-  or per area, up to about 3,000 changed lines, one branch, one verdict, one train slot. Re-cut an existing PR list
+- One builder, one PR per goal, not per step: a goal stays in one PR unless the owner splits it.
+- Before building, group the planned PRs, ones already designed or filed included, into bundles: one PR per goal,
+  milestone or area, one branch, one verdict, one train slot. About 3,000 changed lines is a soft guide; the owner
+  prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
 - Split out only what keeps the full workflow: the repo's strict paths, migrations, prompts, and anything its
@@ -138,10 +140,13 @@ Everything of fast mode, and:
 - **Mechanical volume from a precise plan** (migrating callers, renames, tests): junior, with file-level instructions.
 - **Small and targeted, or a chain of dependent steps:** the main session does it itself; a cold agent would reread
   what you already read.
-- **Session hygiene** (builders and orchestrators): never poll. Start a check, a review or a landing as one
-  background command that reports when it ends, then end the turn; when you must wait in the foreground, wait in one
-  command (`gh pr checks --watch`). Sleeping between turns is a bug. To see how a delegating agent is doing, read its
-  helpers' transcripts (`subagents/*.jsonl`), not its own: it looks idle while it waits on them.
+- **Session hygiene:** never poll; sleeping between turns is a bug, and each wake rereads the whole context.
+  - A builder waits on its own push, check, review or landing in one foreground command with the harness's longest
+    timeout (Claude: 600000 ms), and ends its turn only when its work is done or blocked.
+  - An orchestrator starts each check, review or landing as one background command that reports when it ends, ends
+    the turn, and acts when woken.
+  - To see how a delegating agent is doing, read its helpers' transcripts (`subagents/*.jsonl`), not its own: it looks
+    idle while it waits on them.
 - **Main session context.** Every turn rereads it, so its length is the cost.
   - Keep only the goal, the plan, decisions, PR numbers and stages, and the user's open asks. Bulk (investigations across
     many files, logs, audits, reviews, screenshots of many screens) goes to a subagent that returns 10 lines or fewer, with file:line evidence.
@@ -265,7 +270,7 @@ request or a related cleanup.
 
    "rework needed" cannot merge. "debt added" can, only when each item is a tracked rework or kept on purpose.
 6. **Land in trains, by script.** Every 20–30 minutes one train takes each PR with a passing verdict, merges `origin/<default>`
-   once and runs the full check once. `bun land.ts <pr> [area...]` (beside this skill), run in the background from each
+   once, runs the full check once, merges every ready PR in that train and installs on devices once per train. `bun land.ts <pr> [area...]` (beside this skill), run in the background from each
    PR's checkout, one PR after another, does this whole step with no model and stops for a conflict or a base round;
    without bun, do it by hand as below. A lone PR lands alone. Never merge main into a branch before its train except on
    a real conflict. Take the landing lock (`land-lock.sh take [area...]`, beside this skill;
@@ -292,7 +297,8 @@ request or a related cleanup.
 - "What slows us down?" is answered by data: `python3 -I audit.py [days] [project]` (beside this skill) sums the
   transcripts' tokens and tool time and `review.ts`'s run log.
 - **Not for docs, memory or data.** Notes, recaps, logs, memory and Markdown docs need no review: push them straight
-  to `main`. Agent instructions (`AGENTS.md`, `CLAUDE.md`, skills, prompts) are functional and reviewed.
+  to `main`. Design-only PRs (prototypes and design docs, in the design paths the repo's `AGENTS.md` names) need no
+  verdict: their builder merges them on their design checks alone. Agent instructions (`AGENTS.md`, `CLAUDE.md`, skills, prompts) are functional and reviewed.
 - Large work (many PRs in flight, or several agents on one repo) needs a merge queue: when the repo has none,
   recommend one (the landing lock, or the platform's).
 - When one machine's check queue is the bottleneck, recommend a remote check machine; it needs the user's yes
