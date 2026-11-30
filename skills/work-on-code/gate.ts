@@ -17,7 +17,7 @@ export const run = (cwd: string, cmd: string[]) => {
 };
 
 /** gh's output; its stderr kept in the error, retried once on a transient failure (network, 5xx, rate limit). */
-export function gh(cwd: string, args: string[], retry = true): string {
+export function gh(cwd: string, args: string[], retry = !import.meta.main): string { // never in the hook: its 30 s timeout
   const p = Bun.spawnSync(["gh", ...args], { cwd, stderr: "pipe", stdout: "pipe" });
   if (p.exitCode === 0) return p.stdout.toString().trim();
   const err = p.stderr.toString().trim();
@@ -277,11 +277,7 @@ const names = (v: unknown): v is string[] =>
 
 /** The trusted review nearest the head, or null for a docs-and-data PR. Only an absent tree entry means no policy. */
 export function proofOf(dir: string, pr: Pr) {
-  const api = (endpoint: string, ...args: string[]) => {
-    const result = run(dir, ["gh", "api", `repos/${repoOf(pr)}/${endpoint}`, ...args]);
-    if (result === null) throw new Error(`cannot read ${endpoint} on GitHub`);
-    return result;
-  };
+  const api = (endpoint: string, ...args: string[]) => gh(dir, ["api", `repos/${repoOf(pr)}/${endpoint}`, ...args]);
   const root = JSON.parse(api(`git/trees/${pr.baseRefOid}`));
   if (root.truncated !== false) throw new Error("cannot read the complete policy tree");
   const policyPath = ".work-on-code.json";
@@ -299,8 +295,7 @@ export function proofOf(dir: string, pr: Pr) {
     if (!policy || !names(policy.models) || !EFFORTS.includes(policy.effort) ||
         (policy.publishers !== undefined && !names(policy.publishers))) throw new Error("invalid .work-on-code.json reviewer policy");
   }
-  const publishers = policy?.publishers ?? [run(dir, ["gh", "api", "user", "-q", ".login"])];
-  if (!publishers[0]) throw new Error("cannot identify the gate's GitHub login");
+  const publishers = policy?.publishers ?? [gh(dir, ["api", "user", "-q", ".login"])];
   // The nearest review by first-parent distance, at most MAX_WALK commits back, so the hook stays inside its timeout.
   // Only the PR's own commits: a review on its merge base belongs to another PR (a stacked PR's base).
   const parent = new Map(diff.commits.map(c => [c.sha, c.parents[0]?.sha]));

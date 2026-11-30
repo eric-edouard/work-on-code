@@ -100,9 +100,8 @@ the last step mostly confirms.
 
 Batch whatever can be batched: a builder and a reviewer who see the whole feature judge how its pieces fit; small
 slices each pay a push check, a verdict and a landing, and hide the shape.
-- One builder, one PR per goal, not per step: a goal stays in one PR unless the owner splits it.
-- Before building, group the planned PRs, ones already designed or filed included, into bundles: one PR per goal,
-  milestone or area, one branch, one verdict, one train slot. About 3,000 changed lines is a soft guide; the owner
+- Before building, group the planned PRs, ones already designed or filed included, into bundles: one builder, one PR
+  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. About 3,000 changed lines is a soft guide; the owner
   prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
@@ -270,7 +269,7 @@ request or a related cleanup.
 
    "rework needed" cannot merge. "debt added" can, only when each item is a tracked rework or kept on purpose.
 6. **Land in trains, by script.** Every 20–30 minutes one train takes each PR with a passing verdict, merges `origin/<default>`
-   once, runs the full check once, merges every ready PR in that train and installs on devices once per train. `bun land.ts <pr> [area...]` (beside this skill), run in the background from each
+   once and runs the full check once; the lander merges every ready PR in that train, then installs on devices once. `bun land.ts <pr> [area...]` (beside this skill), run in the background from each
    PR's checkout, one PR after another, does this whole step with no model and stops for a conflict or a base round;
    without bun, do it by hand as below. A lone PR lands alone. Never merge main into a branch before its train except on
    a real conflict. Take the landing lock (`land-lock.sh take [area...]`, beside this skill;
