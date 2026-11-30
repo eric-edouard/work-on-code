@@ -63,9 +63,7 @@ the last step mostly confirms.
 - Before the plan or the first delegation, whichever comes first, the main session checks each CLI the picks name is set
   up, then asks its questions at once, in its harness's question tool (Claude: `AskUserQuestion`), one question each,
   and the answers hold for the session: normal, fast or ultrafast mode (below); the picks' other CLI or not; each
-  optional pick or not, by its name; and in Claude, compacting at 300k tokens or not (yes sets `modelSettings.<session's model>.autoCompactWindow`
-  to `300000` in the repo's `.claude/settings.local.json`, no removes it; it outranks user settings, reloads live and
-  holds for the repo until a later no). Set up: `command -v` finds it, and for `codex`, `codex login status` says logged
+  optional pick or not, by its name. Set up: `command -v` finds it, and for `codex`, `codex login status` says logged
   in; for `pi`, `[ -n "$(<key command>)" ]` (never print the key) and `pi --list-models <model id>` lists that exact id.
   A CLI not set up gets no question and its picks are ignored; say so in one line. The user naming an optional pick
   later ("deepseek") turns it on. A delegate keeps the session's answers from its brief; no one to ask (loop, headless,
@@ -157,10 +155,12 @@ Everything of fast mode, and:
     Compaction follows `compact.md` (beside this skill): Claude's `PreCompact` hook feeds it to every compaction.
   - A session never knows its size and Claude Code cannot run `/compact`. At each checkpoint and after long inline work, estimate it; with no gauge, 35 tool calls since the last compaction is about 200k (delegate even small fixes: hands-on reading and editing count), 50 is past 300k.
   - Past 300k with auto-compaction off: end the turn asking the user to run `/compact`, with the line to paste: `/compact ` plus `compact.md`'s text; once per threshold, never go on silently. Elsewhere, compact with its text.
+  - Claude sessions and agents compact at 200k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
   - A screenshot is costly: take one only to judge visuals, at reduced scale when possible; read state from the accessibility or text tree.
-- **One builder, one PR.** A builder (agent or session) builds one PR through its verdict fixes, then ends; the next
-  PR gets a fresh one with a one-page brief. A delegated builder runs at frontier rank (junior for mechanical volume): a
-  weaker builder's code costs more rounds than it saves; its brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
+- **One builder per item.** Each item of a bundle gets a fresh builder on the bundle's branch, which ends once its item
+  is committed: a builder carrying finished items rereads them on every call. Its one-page brief gives the plan, its
+  item and the commits so far; the last one opens the PR, and verdict fixes get one more. A delegated builder runs at
+  junior rank in the session's own CLI, whatever the picks say (frontier for hard tier); its brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
   after each fix; a stalled builder (no output past its watchdog) is stopped and replaced by a finisher that starts
   from the branch's commits and never rebuilds. Work from test passes: one PR per round, and a pass reported while that
   PR is open folds its fixes into it before the verdict.
@@ -170,7 +170,7 @@ Everything of fast mode, and:
     heavy-job slot limits; with no such slot, the plan caps them (default 4). Builders launched as local CLI runs
     (`codex exec`, `claude -p`, `pi`) cap at 4.
   - On every wake, before ending the turn, it launches each item whose dependencies are met, up to any cap.
-  - In Claude, a session heartbeat (`CronCreate`, every ~10 minutes) wakes it for the same refill: a wake, not a
+  - In Claude, a session heartbeat (`CronCreate`, every ~30 minutes) wakes it for the same refill: a wake, not a
     status poll, so agents ending together never leave ready work idle. Delete it when the checklist is done.
   - Landing (verdict step 6) is started by one background lander per repo: it runs `land.ts`, has a junior do the
     base rounds and updates verdict lines; never the orchestrator in the foreground.
