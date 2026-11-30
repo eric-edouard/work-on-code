@@ -427,6 +427,10 @@ test("only the nearest trusted verdict authorizes its pinned head", () => {
   expect(merge(docs, pinned, [{ filename: "docs/old.md", previous_filename: "tool.ts" }])).toBe(2); // script renamed into docs
   expect(merge(docs, pinned, [{ filename: "skills/x/verdict-review.md" }])).toBe(2); // reviewer prompts are instructions
   expect(merge(docs, "gh pr merge 7", readme)).toBe(2);
+  // Design paths a repo's reviewed config names (globs) merge with no verdict; code, instructions and the config itself do not.
+  const designed = { ...docs, TREE: strict.TREE, POLICY: '{"design":["docs/design/**","assets/brand/**"]}' };
+  expect(merge(designed, pinned, [{ filename: "docs/design/a/proto.html" }, { filename: "assets/brand/logo.svg" }])).toBe(0);
+  for (const f of ["apps/design/x.ts", "docs/design/AGENTS.md", ".work-on-code.json"]) expect(merge(designed, pinned, [{ filename: "docs/design/p.html" }, { filename: f }])).toBe(2);
   // A verdict of an older commit holds for no head, policy or not: the fixes after it need a confirm review.
   expect(merge({ REVIEWED: ancestor })).toBe(2);
   expect(merge({ ...strict, REVIEWED: ancestor })).toBe(2);

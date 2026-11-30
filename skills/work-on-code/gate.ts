@@ -287,14 +287,20 @@ export function proofOf(dir: string, pr: Pr) {
   type Compare = { commits: { sha: string; parents: { sha: string }[] }[]; files?: { filename: string; previous_filename?: string }[] };
   const diff: Compare = JSON.parse(api(`compare/${pr.baseRefOid}...${pr.headRefOid}?per_page=100`));
   const paths = (diff.files ?? []).flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
-  if (paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data))) return null;
   let policy: Policy | undefined;
+  let design: Bun.Glob[] = [];
   if (file) {
     if (!["100644", "100755"].includes(file.mode)) throw new Error("the reviewer policy must be a regular file");
-    policy = JSON.parse(api(`contents/${policyPath}?ref=${pr.baseRefOid}`, "-H", "Accept: application/vnd.github.raw+json")).reviewer;
-    if (!policy || !names(policy.models) || !EFFORTS.includes(policy.effort) ||
-        (policy.publishers !== undefined && !names(policy.publishers))) throw new Error("invalid .work-on-code.json reviewer policy");
+    const config = JSON.parse(api(`contents/${policyPath}?ref=${pr.baseRefOid}`, "-H", "Accept: application/vnd.github.raw+json"));
+    policy = config.reviewer;
+    if (config.design !== undefined && !names(config.design)) throw new Error("invalid .work-on-code.json design paths");
+    design = (config.design ?? []).map((g: string) => new Bun.Glob(g));
+    if (policy ? !names(policy.models) || !EFFORTS.includes(policy.effort) || (policy.publishers !== undefined && !names(policy.publishers))
+      : config.design === undefined) throw new Error("invalid .work-on-code.json reviewer policy");
   }
+  // Docs, data and design paths (globs of the base branch's reviewed config; never instructions) need no verdict.
+  const inDesign = (path: string) => path !== policyPath && !INSTRUCTIONS.test(path) && design.some(g => g.match(path));
+  if (paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data) || inDesign(path))) return null;
   const publishers = policy?.publishers ?? [gh(dir, ["api", "user", "-q", ".login"])];
   // The nearest review by first-parent distance, at most MAX_WALK commits back, so the hook stays inside its timeout.
   // Only the PR's own commits: a review on its merge base belongs to another PR (a stacked PR's base).
