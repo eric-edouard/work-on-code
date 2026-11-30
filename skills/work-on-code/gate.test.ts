@@ -365,7 +365,7 @@ remote() {
   fi
 }
 case "$1 $2" in
-  'pr view') remote "$PR_VIEW";;
+  'pr view') if [ -n "$GH_FAIL" ] && [ ! -e "$GH_FAIL_ONCE" ]; then [ -n "$GH_FAIL_ONCE" ] && touch "$GH_FAIL_ONCE"; echo "$GH_FAIL" >&2; exit 1; fi; remote "$PR_VIEW";;
   'pr merge') exit 0;;
   'api user') echo reviewer;;
   'api rate_limit') [ -n "$RATE" ] && echo "$RATE" || exit 1;;
@@ -604,6 +604,13 @@ console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", 
   expect(existsSync(posted)).toBe(false);
   expect(again(head, { REVIEW_FULL_AGAIN: "the user asked" }).exitCode).toBe(0);
   unlinkSync(posted);
+  expect(again(head, { STATUSES: JSON.stringify([[{ ...reviewedFull, description: reviewedFull.description.replace("main@", "parent@") }]]) }).exitCode).toBe(0); // retargeted
+  unlinkSync(posted);
+  // A stacked PR: the review on its base, another PR's head, is not its own.
+  const stacked = commit("echo stacked >> shared.ts");
+  expect(again(stacked, { COMPARE: JSON.stringify({ commits: [{ sha: stacked, parents: [{ sha: head }] }], files: [{ filename: "shared.ts" }] }) }, head).exitCode).toBe(0);
+  unlinkSync(posted);
+  sh(dir, `git reset -q --hard ${head}`);
   sh(dir, `git checkout -q -b clean ${base} && echo c > clean.ts && git add clean.ts && ${git} commit -qm clean && git checkout -q pr && ${git} merge -q --no-edit clean`);
   expect(again(sha("HEAD"), { REVIEW_FULL_AGAIN: "the user asked" }, sha("clean")).stderr.toString()).toContain("only main came in");
   expect(again(sha("HEAD"), {}, sha("clean"), ["confirm"]).stderr.toString()).toContain("only main came in");
@@ -613,7 +620,7 @@ console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", 
     cwd: root, env: fakeGh({ RATE: "3 1800000000", PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }), POSTED: posted }),
   }).stderr.toString()).toContain("API limit"); // no review GitHub could not record
   expect(existsSync(posted)).toBe(false);
-}, 60_000); // three more review runs
+}, 90_000); // five more review runs
 
 test("land.ts lands only from the PR's branch, and asks for a base round when the base changed the PR's files", () => {
   const LAND = join(import.meta.dir, "land.ts");
@@ -643,7 +650,9 @@ test("land.ts lands only from the PR's branch, and asks for a base round when th
   const land = (cwd: string, extra: Record<string, string> = {}) =>
     Bun.spawnSync(["bun", LAND, "7"], { cwd, env: { ...env, ...extra } });
   expect(land(FEATURE).exitCode).toBe(1); // another branch's checkout
-  expect(land(dir).exitCode).toBe(0); // a confirmed fix lands, with no base round when the base left the PR's files alone
+  expect(land(dir, { GH_FAIL: "HTTP 404: Not Found" }).stderr.toString()).toContain("HTTP 404"); // gh's own words, no retry
+  // A confirmed fix lands, with no base round when the base left the PR's files alone, past one transient gh failure.
+  expect(land(dir, { GH_FAIL: "HTTP 502: Bad Gateway", GH_FAIL_ONCE: join(root, "gh-failed-once") }).exitCode).toBe(0);
   sh(base2, "sed -i.bak 10s/10/ten/ shared.ts && rm shared.ts.bak && git add shared.ts");
   c(base2, "commit -q -m far && git push -q --no-verify origin main");
   const first = land(dir);
