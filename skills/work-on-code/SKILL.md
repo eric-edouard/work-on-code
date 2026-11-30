@@ -42,11 +42,12 @@ the last step mostly confirms.
   optional). Never a model: rank that CLI's models the same way, from what it lists now, and take the model of rank
   `as` there (default: the same rank). A rank the file omits keeps the mapping. For builds, plan reviews,
   watchers and interns, launch a fresh run: `codex exec -m <model> -c model_reasoning_effort=<effort> -s
-  read-only|danger-full-access -c allow_login_shell=false -c 'shell_environment_policy.inherit="core"' -o <report file>
+  read-only|workspace-write -c allow_login_shell=false -c 'shell_environment_policy.inherit="core"' -o <report file>
   "<prompt>" </dev/null` (an open stdin makes it wait forever; without those two `-c`, its tools run in a login shell
-  holding every secret of `~/.zshrc`, and a reviewer that prints the environment sends them to OpenAI; a build gets
-  full access, as the main session has: `workspace-write` keeps a worktree's git dir read-only and has no network, so
-  it can neither commit nor push) or `claude -p --model <model> --effort <effort> --permission-mode plan|acceptEdits "<prompt>"` (no effort set: drop its flag):
+  holding every secret of `~/.zshrc`, and a reviewer that prints the environment sends them to OpenAI; a
+  `workspace-write` build cannot commit in a worktree nor push, so the main session commits and pushes for it, unless
+  the picks file sets `"codexBuildSandbox": "danger-full-access"`: its builds then run so and commit and push
+  themselves) or `claude -p --model <model> --effort <effort> --permission-mode plan|acceptEdits "<prompt>"` (no effort set: drop its flag):
   read-only for plan reviews, watchers and interns, writable for a build. When the CLI is missing (`command -v`)
   or the run fails before it starts work (login, quota), use the mapping for that rank and say so; a later build failure is
   reported for inspection, never silently rerun.
