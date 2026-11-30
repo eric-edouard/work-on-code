@@ -101,9 +101,10 @@ the last step mostly confirms.
 Batch whatever can be batched: a builder and a reviewer who see the whole feature judge how its pieces fit; small
 slices each pay a push check, a verdict and a landing, and hide the shape.
 - Before building, group the planned PRs, ones already designed or filed included, into bundles: one PR
-  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. Each item gets a fresh
-  builder on the branch, ending once its item is committed (one carrying finished items rereads them on every call);
-  its brief gives the plan, its item and the commits so far. The last opens the PR; verdict fixes get one more. About 3,000 changed lines is a soft guide; the owner
+  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. Its items run one after
+  another, each by a fresh builder on the branch that ends once its item is committed (one carrying finished items
+  rereads them on every call); its brief gives the plan, its item and the commits so far. With every item committed,
+  the last one opens the PR; verdict fixes get one more. Dependencies (`needs:`) are between bundles, never items. About 3,000 changed lines is a soft guide; the owner
   prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
