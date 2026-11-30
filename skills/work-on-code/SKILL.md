@@ -104,7 +104,7 @@ slices each pay a push check, a verdict and a landing, and hide the shape.
   per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. Its items run one after
   another, each by a fresh builder on the branch that ends once its item is committed (one carrying finished items
   rereads them on every call); its brief gives the plan, its item and the commits so far. With every item committed,
-  whoever made the last commit opens the PR (with `pi` builds, the main session); verdict fixes get one more. Dependencies (`needs:`) are between bundles, never items. About 3,000 changed lines is a soft guide; the owner
+  the last item's builder pushes and opens the PR before it ends (with `pi` builds, the main session); verdict fixes get one more. Dependencies (`needs:`) are between bundles, never items. About 3,000 changed lines is a soft guide; the owner
   prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
@@ -171,13 +171,13 @@ Everything of fast mode, and:
     are light: what loads the machine is what they trigger (checks, app builds, simulators), which the repo's
     heavy-job slot limits; with no such slot, the plan caps them (default 4). Builders launched as local CLI runs
     (`codex exec`, `claude -p`, `pi`) cap at 4.
-  - On every wake, before ending the turn, it launches each bundle whose dependencies are met, up to any cap, and
-    the next item of each bundle whose previous item is committed and that has no builder running.
+  - On every wake, before ending the turn, for each bundle whose dependencies are met and that has no live builder,
+    it launches the bundle's first uncommitted item, every launch counting toward any cap.
   - In Claude, a session heartbeat (`CronCreate`, every ~30 minutes) wakes it for the same refill: a wake, not a
     status poll, so agents ending together never leave ready work idle. Delete it when the checklist is done.
   - Landing (verdict step 6) is started by one background lander per repo: it runs `land.ts`, has a junior do the
     base rounds and updates verdict lines; never the orchestrator in the foreground.
-  - Dependent work starts, once the parent's builder has ended, from the open PR's branch, never waiting for its
+  - A dependent bundle starts, once the parent bundle's PR is open, from its branch, never waiting for its
     merge (a stacked PR: an exception to re-cutting into one bundle). After the parent merges, retarget it to the
     default branch and rerun the review against that base.
 
