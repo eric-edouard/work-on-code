@@ -247,8 +247,8 @@ request or a related cleanup.
    checks every Blocking item and every instance the report lists against its own diff, each fixed (file:line) or
    why not: a missed instance costs a round.
 4. **At most three review rounds: the full review, then up to two confirms.** After fixing, push and run a confirm
-   (intern rank, low effort, any fix size; a repo's reviewer policy binds it too): `cd ~ && bun
-   ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> low`. It reads the full
+   (junior rank, medium effort, any fix size: intern at low effort wrote `rework needed` over all-fixed reports; a repo's reviewer policy binds it too): `cd ~ && bun
+   ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> medium`. It reads the full
    review's report (kept by `review.ts` on this machine) and the fixes alone. A new full review only when a confirm
    says `Reshaped: yes`, and it restarts the three rounds. A fix answers its finding and nothing more: each extra line
    is new review surface. After the second confirm the loop stops (`review.ts` refuses a third): what is still
