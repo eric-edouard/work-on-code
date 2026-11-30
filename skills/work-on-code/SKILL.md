@@ -44,10 +44,10 @@ the last step mostly confirms.
   watchers and interns, launch a fresh run: `codex exec -m <model> -c model_reasoning_effort=<effort> -s
   read-only|workspace-write -c allow_login_shell=false -c 'shell_environment_policy.inherit="core"' -o <report file>
   "<prompt>" </dev/null` (an open stdin makes it wait forever; without those two `-c`, its tools run in a login shell
-  holding every secret of `~/.zshrc`, and a reviewer that prints the environment sends them to OpenAI; a writable
-  build also takes `--add-dir "$(git rev-parse --path-format=absolute --git-common-dir)" -c
-  sandbox_workspace_write.network_access=true`, so it can commit in a worktree, bind its tests' local ports and push
-  its branch) or `claude -p --model <model> --effort <effort> --permission-mode plan|acceptEdits "<prompt>"` (no effort set: drop its flag):
+  holding every secret of `~/.zshrc`, and a reviewer that prints the environment sends them to OpenAI; a
+  `workspace-write` build cannot commit in a worktree nor push, so the main session commits and pushes for it, unless
+  the picks file sets `"codexBuildSandbox": "danger-full-access"`: its builds then run so and commit and push
+  themselves) or `claude -p --model <model> --effort <effort> --permission-mode plan|acceptEdits "<prompt>"` (no effort set: drop its flag):
   read-only for plan reviews, watchers and interns, writable for a build. When the CLI is missing (`command -v`)
   or the run fails before it starts work (login, quota), use the mapping for that rank and say so; a later build failure is
   reported for inspection, never silently rerun.
