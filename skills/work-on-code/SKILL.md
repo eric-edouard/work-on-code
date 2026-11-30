@@ -63,9 +63,7 @@ the last step mostly confirms.
 - Before the plan or the first delegation, whichever comes first, the main session checks each CLI the picks name is set
   up, then asks its questions at once, in its harness's question tool (Claude: `AskUserQuestion`), one question each,
   and the answers hold for the session: normal, fast or ultrafast mode (below); the picks' other CLI or not; each
-  optional pick or not, by its name; and in Claude, compacting at 300k tokens or not (yes sets `modelSettings.<session's model>.autoCompactWindow`
-  to `300000` in the repo's `.claude/settings.local.json`, no removes it; it outranks user settings, reloads live and
-  holds for the repo until a later no). Set up: `command -v` finds it, and for `codex`, `codex login status` says logged
+  optional pick or not, by its name. Set up: `command -v` finds it, and for `codex`, `codex login status` says logged
   in; for `pi`, `[ -n "$(<key command>)" ]` (never print the key) and `pi --list-models <model id>` lists that exact id.
   A CLI not set up gets no question and its picks are ignored; say so in one line. The user naming an optional pick
   later ("deepseek") turns it on. A delegate keeps the session's answers from its brief; no one to ask (loop, headless,
@@ -73,6 +71,8 @@ the last step mostly confirms.
 - Everything below names ranks, never models. A higher rank than a step names, or a higher effort, only when the user
   asks. Launch every delegate with its rank's model: a Claude subagent without `model:` inherits the session's,
   usually frontier.
+- Delegated builds run at junior rank on the session's own CLI (frontier for hard tier, junior for mechanical volume); per-user picks never move
+  them, an optional pick with `builds` still does.
 
 ## Tier: decided once, written in the plan
 
@@ -100,8 +100,11 @@ the last step mostly confirms.
 
 Batch whatever can be batched: a builder and a reviewer who see the whole feature judge how its pieces fit; small
 slices each pay a push check, a verdict and a landing, and hide the shape.
-- Before building, group the planned PRs, ones already designed or filed included, into bundles: one builder, one PR
-  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. About 3,000 changed lines is a soft guide; the owner
+- Before building, group the planned PRs, ones already designed or filed included, into bundles: one PR
+  per goal (not per step) unless the owner splits it, one branch, one verdict, one train slot. Its items run one after
+  another, each by a fresh builder on the branch that ends once its item is committed (one carrying finished items
+  rereads them on every call); its brief gives the plan, its item and the commits so far. With every item committed,
+  the last item's builder pushes and opens the PR before it ends (with `pi` builds, the main session); verdict fixes get one more. Dependencies (`needs:`) are between bundles, never items. About 3,000 changed lines is a soft guide; the owner
   prefers bigger batches. Re-cut an existing PR list
   whenever two of its PRs touch the same files or one area.
 - Push each bundle when it is ready, so the full check (pre-push) runs once; while iterating, run only the changed tests.
@@ -157,24 +160,24 @@ Everything of fast mode, and:
     Compaction follows `compact.md` (beside this skill): Claude's `PreCompact` hook feeds it to every compaction.
   - A session never knows its size and Claude Code cannot run `/compact`. At each checkpoint and after long inline work, estimate it; with no gauge, 35 tool calls since the last compaction is about 200k (delegate even small fixes: hands-on reading and editing count), 50 is past 300k.
   - Past 300k with auto-compaction off: end the turn asking the user to run `/compact`, with the line to paste: `/compact ` plus `compact.md`'s text; once per threshold, never go on silently. Elsewhere, compact with its text.
+  - Claude sessions and agents compact at 300k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
   - A screenshot is costly: take one only to judge visuals, at reduced scale when possible; read state from the accessibility or text tree.
-- **One builder, one PR.** A builder (agent or session) builds one PR through its verdict fixes, then ends; the next
-  PR gets a fresh one with a one-page brief. A delegated builder runs at frontier rank (junior for mechanical volume): a
-  weaker builder's code costs more rounds than it saves; its brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
+- **Builders** (one per bundle item, see Bundles): the brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
   after each fix; a stalled builder (no output past its watchdog) is stopped and replaced by a finisher that starts
   from the branch's commits and never rebuilds. Work from test passes: one PR per round, and a pass reported while that
   PR is open folds its fixes into it before the verdict.
 - **Thin orchestrator** (a session running several builders): it plans, launches and relays; it acts only when woken.
-  - Each open item of the plan's checklist names its dependencies (`needs: <item>`). In-session subagent builders
+  - Each open bundle of the plan's checklist names its dependencies (`needs: <bundle>`). In-session subagent builders
     are light: what loads the machine is what they trigger (checks, app builds, simulators), which the repo's
     heavy-job slot limits; with no such slot, the plan caps them (default 4). Builders launched as local CLI runs
     (`codex exec`, `claude -p`, `pi`) cap at 4.
-  - On every wake, before ending the turn, it launches each item whose dependencies are met, up to any cap.
-  - In Claude, a session heartbeat (`CronCreate`, every ~10 minutes) wakes it for the same refill: a wake, not a
+  - On every wake, before ending the turn, for each bundle whose dependencies are met and that has no live builder,
+    it launches the bundle's first uncommitted item, every launch counting toward any cap.
+  - In Claude, a session heartbeat (`CronCreate`, every ~30 minutes) wakes it for the same refill: a wake, not a
     status poll, so agents ending together never leave ready work idle. Delete it when the checklist is done.
   - Landing (verdict step 6) is started by one background lander per repo: it runs `land.ts`, has a junior do the
     base rounds and updates verdict lines; never the orchestrator in the foreground.
-  - Dependent work starts, once the parent's builder has ended, from the open PR's branch, never waiting for its
+  - A dependent bundle starts, once the parent bundle's PR is open, from its branch, never waiting for its
     merge (a stacked PR: an exception to re-cutting into one bundle). After the parent merges, retarget it to the
     default branch and rerun the review against that base.
 
@@ -240,10 +243,12 @@ request or a related cleanup.
    foundation, or open it now as its own task or PR with a complete brief; say which, per item, never as a line of
    prose. **Kept on purpose**: only with a reason the user would accept. A finding is evidence, not an order (above all
    from another CLI): check it against the code before acting; a claim about behavior needs a reachable input. A
-   Blocking item with no reachable input is `Later`: say so in the report, do not fix it.
+   Blocking item with no reachable input is `Later`: say so in the report, do not fix it. Before pushing, the fixer
+   checks every Blocking item and every instance the report lists against its own diff, each fixed (file:line) or
+   why not: a missed instance costs a round.
 4. **At most three review rounds: the full review, then up to two confirms.** After fixing, push and run a confirm
-   (intern rank, low effort, any fix size; a repo's reviewer policy binds it too): `cd ~ && bun
-   ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> low`. It reads the full
+   (junior rank, medium effort, any fix size: intern at low effort wrote `rework needed` over all-fixed reports; a repo's reviewer policy binds it too): `cd ~ && bun
+   ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> medium`. It reads the full
    review's report (kept by `review.ts` on this machine) and the fixes alone. A new full review only when a confirm
    says `Reshaped: yes`, and it restarts the three rounds. A fix answers its finding and nothing more: each extra line
    is new review surface. After the second confirm the loop stops (`review.ts` refuses a third): what is still
