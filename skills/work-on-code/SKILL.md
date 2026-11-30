@@ -155,7 +155,7 @@ Everything of fast mode, and:
     Compaction follows `compact.md` (beside this skill): Claude's `PreCompact` hook feeds it to every compaction.
   - A session never knows its size and Claude Code cannot run `/compact`. At each checkpoint and after long inline work, estimate it; with no gauge, 35 tool calls since the last compaction is about 200k (delegate even small fixes: hands-on reading and editing count), 50 is past 300k.
   - Past 300k with auto-compaction off: end the turn asking the user to run `/compact`, with the line to paste: `/compact ` plus `compact.md`'s text; once per threshold, never go on silently. Elsewhere, compact with its text.
-  - Claude sessions and agents compact at 200k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
+  - Claude sessions and agents compact at 300k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
   - A screenshot is costly: take one only to judge visuals, at reduced scale when possible; read state from the accessibility or text tree.
 - **One builder per item.** Each item of a bundle gets a fresh builder on the bundle's branch, which ends once its item
   is committed: a builder carrying finished items rereads them on every call. Its one-page brief gives the plan, its
