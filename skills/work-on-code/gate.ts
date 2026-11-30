@@ -146,8 +146,10 @@ const DOC = /\.(md|mdx|txt|csv|jsonl|log)$/;
 const DATA_DIR = /^(docs|memory|data|reports)\//;
 const SCRIPT = /\.(ts|tsx|js|jsx|mjs|cjs|py|sh|rb|go|rs|swift|kt|sql)$/;
 const INSTRUCTIONS = /(^|\/)(AGENTS|CLAUDE|SKILL)\.md$|(^|\/)(prompts|skills|\.claude|\.agents|\.cursor)\/|(^|\/)docs\/agents\//;
-export const isData = (path: string, inDataRepo = false) =>
-  path !== ".work-on-code.json" && !INSTRUCTIONS.test(path) && (DOC.test(path) || ((inDataRepo || DATA_DIR.test(path)) && !SCRIPT.test(path)));
+const POLICY_FILE = ".work-on-code.json";
+export const isData = (path: string, inDataRepo = false, design: Bun.Glob[] = []) =>
+  path !== POLICY_FILE && !INSTRUCTIONS.test(path) &&
+  (DOC.test(path) || design.some(g => g.match(path)) || ((inDataRepo || DATA_DIR.test(path)) && !SCRIPT.test(path)));
 
 /** Whether `base` (a default branch as its remote has it) carries `.data-repo`: committed and reviewed, never a stray local file. */
 const dataRepo = (dir: string, base: string) => base !== "" && run(dir, ["git", "cat-file", "-e", `${base}:.data-repo`]) !== null;
@@ -280,21 +282,26 @@ export function proofOf(dir: string, pr: Pr) {
   const api = (endpoint: string, ...args: string[]) => gh(dir, ["api", `repos/${repoOf(pr)}/${endpoint}`, ...args]);
   const root = JSON.parse(api(`git/trees/${pr.baseRefOid}`));
   if (root.truncated !== false) throw new Error("cannot read the complete policy tree");
-  const policyPath = ".work-on-code.json";
+  const policyPath = POLICY_FILE;
   const file = (root.tree as { path: string; mode: string }[]).find(entry => entry.path === policyPath);
   const data = root.tree.some((entry: { path: string }) => entry.path === ".data-repo");
   // One compare read gives both sides of every rename and each commit's parents.
   type Compare = { commits: { sha: string; parents: { sha: string }[] }[]; files?: { filename: string; previous_filename?: string }[] };
   const diff: Compare = JSON.parse(api(`compare/${pr.baseRefOid}...${pr.headRefOid}?per_page=100`));
   const paths = (diff.files ?? []).flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
-  if (paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data))) return null;
   let policy: Policy | undefined;
+  let design: Bun.Glob[] = [];
   if (file) {
     if (!["100644", "100755"].includes(file.mode)) throw new Error("the reviewer policy must be a regular file");
-    policy = JSON.parse(api(`contents/${policyPath}?ref=${pr.baseRefOid}`, "-H", "Accept: application/vnd.github.raw+json")).reviewer;
-    if (!policy || !names(policy.models) || !EFFORTS.includes(policy.effort) ||
-        (policy.publishers !== undefined && !names(policy.publishers))) throw new Error("invalid .work-on-code.json reviewer policy");
+    const config = JSON.parse(api(`contents/${policyPath}?ref=${pr.baseRefOid}`, "-H", "Accept: application/vnd.github.raw+json"));
+    policy = config.reviewer;
+    if (config.design !== undefined && !names(config.design)) throw new Error("invalid .work-on-code.json design globs");
+    design = (config.design ?? []).map((g: string) => new Bun.Glob(g));
+    if (policy ? !names(policy.models) || !EFFORTS.includes(policy.effort) || (policy.publishers !== undefined && !names(policy.publishers))
+      : config.design === undefined) throw new Error("invalid .work-on-code.json reviewer policy");
   }
+  // Docs, data and design globs (the base branch's reviewed config) need no verdict.
+  if (paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data, design))) return null;
   const publishers = policy?.publishers ?? [gh(dir, ["api", "user", "-q", ".login"])];
   // The nearest review by first-parent distance, at most MAX_WALK commits back, so the hook stays inside its timeout.
   // Only the PR's own commits: a review on its merge base belongs to another PR (a stacked PR's base).

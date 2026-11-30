@@ -296,7 +296,7 @@ request or a related cleanup.
 - "What slows us down?" is answered by data: `python3 -I audit.py [days] [project]` (beside this skill) sums the
   transcripts' tokens and tool time and `review.ts`'s run log.
 - **Not for docs, memory or data.** Notes, recaps, logs, memory and Markdown docs need no review: push them straight
-  to `main`. Design-only PRs (prototypes and design docs, in the design paths the repo's `AGENTS.md` names) need no
+  to `main`. Design-only PRs (prototypes and design docs, in the design globs the repo's `.work-on-code.json` names) need no
   verdict: their builder merges them on their design checks alone. Agent instructions (`AGENTS.md`, `CLAUDE.md`, skills, prompts) are functional and reviewed.
 - Large work (many PRs in flight, or several agents on one repo) needs a merge queue: when the repo has none,
   recommend one (the landing lock, or the platform's).
