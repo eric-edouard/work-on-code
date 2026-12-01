@@ -1,9 +1,10 @@
 # work-on-code
 
-One agent skill for working on code under one rule: **every change leaves less technical debt than before.** Debt is
-decided while planning, so the rule runs before code (a debt plan, checked by a fresh reviewer on hard work), beside it (a
-background watcher) and before merge (`review.ts` posts a fresh reviewer's verdict on the reviewed commit). A tier (small,
-standard, hard) picks the model for each step, so the most capable model is spent only where the shape is decided.
+One agent skill for working on code under one rule: **every change leaves less technical debt than before.** Two tracks:
+**Default** (1-line plan, single cross-provider advisory review, no confirm loop, merge on passing deterministic checks)
+and **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json`
+`strict`/`reviewer` policy: full plan + plan review + hard-blocking verdict + bounded confirm). Includes durable T3 Code
+workflows (`t3-workflow.ts`) with live-usage 3-proposition provider selection and standard `Agent-Model` git trailers.
 
 ```bash
 npx skills add eric-edouard/work-on-code -g

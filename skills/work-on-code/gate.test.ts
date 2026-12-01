@@ -483,7 +483,7 @@ const hook = Bun.spawnSync(["sh", "-c", stop.command], { env: { ...process.env, 
 if (hook.exitCode !== 0) process.exit(2);
 console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", modelUsage: { "claude-opus-5-5": {} } }));
 `, { mode: 0o755 });
-  const review = (pushed = head, cli = "codex", model = "gpt-review") => Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "7", cli, model], {
+  const review = (pushed = head, cli = "codex", model = "gpt-review") => Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "7", "--strict", cli, model], {
     cwd: root, env: fakeGh({ PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: pushed }), POSTED: posted }),
   });
   writeFileSync(report, "Plan: matched\nVerdict: debt reduced\nNet lines: +1 / −2\n");
@@ -712,3 +712,132 @@ test("a branch merges its base only on a conflict; the default branch pulls free
   sh(feat, "git fetch -q");
   expect(gate(feat, "git merge origin/main")).toBe(0); // a real conflict
 });
+
+test("two-track review: advisory clears non-strict PRs across follow-up fixes; strict globs and --strict require blocking verdicts", () => {
+  const c = (cwd: string, cmd: string) => sh(cwd, `git -c user.name=t -c user.email=t@t ${cmd}`);
+  sh(root, "git clone -q origin.git track-repo");
+  const dir = join(root, "track-repo");
+  const sha = (ref: string) => Bun.spawnSync(["git", "rev-parse", ref], { cwd: dir }).stdout.toString().trim();
+  const base = sha("HEAD");
+  sh(dir, "git checkout -q -b pr && mkdir -p src/pay && echo 'export const ui = 1;' > src/ui.ts && git add src/ui.ts");
+  c(dir, "commit -q -m ui");
+  const reviewedSha = sha("HEAD");
+  const posted = join(root, "track-posted");
+  const fakeCodex = mkdtempSync(join(root, "codex-bin-"));
+  const fakeReport = join(root, "track-report.txt");
+  writeFileSync(fakeReport, "Plan: matched\nVerdict: rework needed\nCompound: none\n");
+  writeFileSync(
+    join(fakeCodex, "codex"),
+    `#!/bin/sh
+cat >/dev/null
+printf 'model: gpt-review\\nreasoning effort: medium\\nuser\\n' >&2
+cat "${fakeReport}"
+`,
+    { mode: 0o755 },
+  );
+  const runRev = (head: string, extraArgs: string[], extraEnv: Record<string, string> = {}) =>
+    Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "11", ...extraArgs], {
+      cwd: root,
+      env: {
+        ...fakeGh({
+          PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }),
+          POSTED: posted,
+          COMPARE: JSON.stringify({ commits: chain(head, reviewedSha), files: [{ filename: "src/ui.ts" }] }),
+          ...extraEnv,
+        }),
+        PATH: `${fakeCodex}:${bin}:${process.env.PATH}`,
+      },
+    });
+
+  // 1. Default non-strict PR: review.ts posts an advisory success status even when the reviewer reports rework needed.
+  const adv = runRev(reviewedSha, ["codex", "gpt-review", "medium"]);
+  expect(adv.exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`advisory rework needed | gpt-review medium | main@${base}`);
+  unlinkSync(posted);
+
+  // 2. Follow-up fix commit after an advisory review still passes gate.ts without a confirm loop.
+  sh(dir, "echo 'export const ui = 2;' > src/ui.ts && git add src/ui.ts");
+  c(dir, "commit -q -m fix-ui");
+  const fixedSha = sha("HEAD");
+  const advStatus = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "success",
+    description: `advisory rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:00:00Z",
+    id: 1,
+  };
+  const mergeWith = (head: string, extraEnv: Record<string, string> = {}) =>
+    Bun.spawnSync(["bun", GATE], {
+      env: fakeGh({
+        PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }),
+        REVIEWED: reviewedSha,
+        STATUSES: JSON.stringify([[advStatus]]),
+        COMPARE: JSON.stringify({ commits: chain(head, reviewedSha), files: [{ filename: "src/ui.ts" }] }),
+        ...extraEnv,
+      }),
+      stdin: new TextEncoder().encode(JSON.stringify({ cwd: dir, tool_input: { command: `gh pr merge 11 --match-head-commit ${head}` } })),
+    });
+  expect(mergeWith(fixedSha).exitCode).toBe(0);
+
+  // 3. Strict glob in .work-on-code.json rejects an advisory status and forces review.ts to post a blocking failure.
+  const strictPolicy = JSON.stringify({ strict: ["src/pay/**"] });
+  const strictTree = JSON.stringify({ truncated: false, tree: [{ path: ".work-on-code.json", mode: "100644" }] });
+  const payFiles = [{ filename: "src/pay/charge.ts" }];
+  expect(
+    mergeWith(fixedSha, {
+      TREE: strictTree,
+      POLICY: strictPolicy,
+      COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: payFiles }),
+    }).exitCode,
+  ).toBe(2);
+
+  const strictRun = runRev(fixedSha, ["codex", "gpt-review", "medium"], {
+    TREE: strictTree,
+    POLICY: strictPolicy,
+    COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: payFiles }),
+  });
+  expect(strictRun.exitCode).toBe(1);
+  expect(readFileSync(posted, "utf8")).toContain(`rework needed | gpt-review medium | main@${base}`);
+  expect(readFileSync(posted, "utf8")).not.toContain("advisory ");
+  unlinkSync(posted);
+
+  // 4. Explicit --strict flag forces a blocking review even on a non-strict repo.
+  const explicitStrict = runRev(fixedSha, ["--strict", "codex", "gpt-review", "medium"]);
+  expect(explicitStrict.exitCode).toBe(1);
+  expect(readFileSync(posted, "utf8")).not.toContain("advisory ");
+  unlinkSync(posted);
+
+  // 5. Failed land review on top of an advisory status blocks merge (never bypassed by advisory branch).
+  const failedLand = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `land rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:02:00Z",
+    id: 2,
+  };
+  expect(
+    mergeWith(fixedSha, {
+      REVIEWED: fixedSha,
+      FULL: reviewedSha,
+      STATUSES: JSON.stringify([[failedLand]]),
+      FULL_STATUSES: JSON.stringify([[advStatus]]),
+    }).exitCode,
+  ).toBe(2);
+
+  // 6. Editing .work-on-code.json itself or hitting GitHub's 300-file truncation with strict globs is strict.
+  expect(
+    mergeWith(fixedSha, {
+      COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: [{ filename: ".work-on-code.json" }] }),
+    }).exitCode,
+  ).toBe(2);
+  const manyFiles = Array.from({ length: 300 }, (_, i) => ({ filename: `src/f${i}.ts` }));
+  expect(
+    mergeWith(fixedSha, {
+      TREE: strictTree,
+      POLICY: strictPolicy,
+      COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: manyFiles }),
+    }).exitCode,
+  ).toBe(2);
+}, 30_000);

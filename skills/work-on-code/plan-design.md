@@ -8,10 +8,8 @@ inventory's files and what you need to settle a doubt; do not explore the repo f
 1. Propose two or three shapes. For each: where the one source of truth lives, what is reshaped first, what it
    deletes, expected net lines, its main risk.
 2. Pick one and say why the others lose.
-3. Write its `## Debt plan` section (Tier, Inventory, Shape, State, Deletes, Net lines), leaving `Plan review:` empty.
+3. Write its `## Debt plan` section (Track, Signed, Inventory, Shape, State, Deletes, Net lines), leaving `Plan review:` empty.
 
-Cut the work into bundles along module or area lines, as SKILL.md's Bundles section sizes them. In ultrafast mode (the brief
-says so), mark each item critical (money, outside writes, auth, data that cannot be rebuilt: tested) or not (checked
-by running).
+Cut the work into bundles along module or area lines, as SKILL.md's Bundles section sizes them.
 
 Under 500 words plus the section.

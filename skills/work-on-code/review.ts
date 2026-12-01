@@ -1,23 +1,25 @@
 #!/usr/bin/env bun
 // Run a review from the pushed checkout. Only the wrapper writes the verdict status.
-// Full: the PR's whole diff. Confirm: only the fixes since the nearest full review, at most two confirms.
+// Default (advisory): one single-pass cross-provider review on non-strict PRs (never blocks merge on follow-up fixes).
+// Strict (--strict, or repo .work-on-code.json reviewer/strict globs): hard-blocking verdict + up to two confirms.
 // Land: a base merge resolved by hand, uses no round (gate.md).
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
+import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, mergedTree, meets, type Pr, prPolicyOf, proofOf, repoOf, reportVerdict, run } from "./gate";
 
-/** Confirm rounds after a full review: with it, at most three review rounds per PR. */
+/** Confirm rounds after a strict full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
 
 async function review() {
   const args = process.argv.slice(2);
+  const strictFlag = args[2] === "--strict";
   const mode = ["confirm", "land"].includes(args[2] ?? "") ? args[2] : undefined;
   const partial = mode !== undefined; // confirm or land: judges only what changed since a review
-  const [checkout, number, cli, model, effort, ...extra] = partial ? [...args.slice(0, 2), ...args.slice(3)] : args;
+  const [checkout, number, cli, model, effort, ...extra] = (partial || strictFlag) ? [...args.slice(0, 2), ...args.slice(3)] : args;
   if (!checkout || !/^\d+$/.test(number ?? "") || !["codex", "claude"].includes(cli ?? "") ||
       !model || !/^[\w][\w./:[\]-]*$/.test(model) || (effort !== undefined && !EFFORTS.includes(effort)) || extra.length) {
-    throw new Error("usage: bun review.ts <checkout> <pr> [confirm|land] <codex|claude> <model> [effort], started outside the checkout");
+    throw new Error("usage: bun review.ts <checkout> <pr> [--strict|confirm|land] <codex|claude> <model> [effort], started outside the checkout");
   }
   const dir = run(checkout, ["git", "rev-parse", "--show-toplevel"]);
   if (!dir) throw new Error("review needs a git checkout");
@@ -42,9 +44,11 @@ async function review() {
   if (!mergeBase) throw new Error("cannot find the merge base; fetch the base before reviewing");
   // Each full report is kept beside the repo's objects (shared by its worktrees), for a confirm review to read.
   const reports = join(resolve(dir, run(dir, ["git", "rev-parse", "--git-common-dir"]) ?? ".git"), "work-on-code");
-  const prior = mode === "land" ? undefined : await refuseNeedless(dir, pr, mergeBase, reports, mode);
+  const prior = mode === "land" ? undefined : await refuseNeedless(dir, pr, mergeBase, reports, mode, strictFlag);
+  const cfg = prPolicyOf(dir, pr);
+  const isAdvisory = !partial && !strictFlag && !cfg.isStrict;
   const prompt = mode === "land" ? await landPrompt(dir, pr, model!, effort)
-    : partial ? await confirmPrompt(dir, pr, mergeBase, reports, model!, effort, prior) : await fullPrompt(dir, pr, mergeBase);
+    : partial ? await confirmPrompt(dir, pr, mergeBase, reports, model!, effort, prior) : await fullPrompt(dir, pr, mergeBase, !isAdvisory, cfg.strictPaths);
   const temp = mkdtempSync(join(tmpdir(), "debt-review-"));
   try {
     const effortFile = join(temp, "effort");
@@ -86,9 +90,10 @@ async function review() {
     if (pr.headRefOid !== after.headRefOid || pr.baseRefName !== after.baseRefName || pr.baseRefOid !== after.baseRefOid) {
       throw new Error("PR head or base moved during review; rerun review.ts");
     }
-    const description = `${mode ? `${mode} ` : ""}${verdict} | ${usedModel} ${usedEffort} | ${pr.baseRefName}@${mergeBase}`;
+    const statusPrefix = isAdvisory ? "advisory " : mode ? `${mode} ` : "";
+    const description = `${statusPrefix}${verdict} | ${usedModel} ${usedEffort} | ${pr.baseRefName}@${mergeBase}`;
     if (description.length > 140) throw new Error("debt-verdict status is over GitHub's 140 characters (base branch name too long)");
-    const state = verdict === "rework needed" ? "failure" : "success";
+    const state = isAdvisory ? "success" : verdict === "rework needed" ? "failure" : "success";
     if (run(dir, ["gh", "api", `repos/${repoOf(pr)}/statuses/${pr.headRefOid}`, "-f", "context=debt-verdict",
       "-f", `state=${state}`, "-f", `description=${description}`]) === null) throw new Error("could not post debt-verdict status");
     // Kept only once posted, so the report a confirm reads is the one the gate trusts.
@@ -104,7 +109,8 @@ async function review() {
       appendFileSync(log, "", { mode: 0o600 });
       chmodSync(log, 0o600);
       appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(),
-        pr: pr.url, kind: mode ?? "full", seconds: Math.round(performance.now() / 1000) })}\n`);
+        pr: pr.url, kind: isAdvisory ? "advisory" : (mode ?? "full"), provider: cli, model: usedModel, effort: usedEffort,
+        seconds: Math.round(performance.now() / 1000) })}\n`);
     } catch {} // best effort: the verdict is already posted and kept
     if (state === "failure") process.exitCode = 1;
   } finally {
@@ -115,7 +121,7 @@ async function review() {
 /** Refuses a review that would judge nothing new: only the base came in (a retargeted PR excepted: the gate wants it
  * reviewed on its new base), or a second full review nobody asked for.
  * Returns the proof it read (undefined when there is none yet: the PR's first full review, or a confirm that will say why). */
-async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: string, mode?: string) {
+async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: string, mode?: string, strictFlag = false) {
   let prior;
   try {
     prior = proofOf(dir, pr);
@@ -124,23 +130,27 @@ async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: s
   }
   if (!prior) return prior;
   const retargeted = isRetargeted(prior, pr);
-  if (!retargeted && prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
+  // Allow upgrading an advisory review to a strict blocking review when --strict or strict globs apply.
+  const upgradingToStrict = !mode && (strictFlag || prior.isStrict) && prior.full.kind === "advisory";
+  if (!retargeted && !upgradingToStrict && prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
     throw new Error(`only ${pr.baseRefName} came in since the review of ${prior.reviewed}: nothing to review: land.ts carries the verdict`);
   }
-  // A full review below the policy, or whose report is not on this machine (a confirm needs it), may be redone.
-  if (mode || process.env.REVIEW_FULL_AGAIN || retargeted || !meets(prior.policy, prior.full) ||
+  if (mode || upgradingToStrict || process.env.REVIEW_FULL_AGAIN || retargeted || !meets(prior.policy, prior.full) ||
       !(await Bun.file(join(reports, `${prior.full.reviewed}.md`)).exists())) return prior;
   throw new Error(`a full review already ran on ${prior.full.reviewed}: run review.ts <checkout> <pr> confirm … on the fixes (two at most), then bring what is still Blocking to the user. A new full review only when the user asks, a confirm said Reshaped: yes, or a land review said Base: touches or failed: rerun with REVIEW_FULL_AGAIN=<which one>`);
 }
 
-async function fullPrompt(dir: string, pr: Pr & { body: string }, mergeBase: string) {
+async function fullPrompt(dir: string, pr: Pr & { body: string }, mergeBase: string, isStrict: boolean, strictPaths: string[]) {
   const range = `${mergeBase}..${pr.headRefOid}`;
   const diff = run(dir, ["git", "diff", "--no-ext-diff", "--no-textconv", range]);
   if (diff === null) throw new Error(`cannot read ${range}; fetch the base before reviewing`);
   const plan = pr.body?.split(/^## Debt plan[ \t]*\r?$/m)[1]?.split(/^## /m)[0]?.trim() || "(no plan)";
   const instructions = await Bun.file(join(import.meta.dir, "verdict-review.md")).text();
   const architecture = await Bun.file(join(import.meta.dir, "architecture.md")).text();
-  return `${instructions}\n\n${architecture}\n\nDebt plan:\n${plan}\n\nPinned diff ${range}:\n${diff}`;
+  const scopeNote = isStrict
+    ? `Review track: STRICT.${strictPaths.length ? ` Matched strict files: ${strictPaths.join(", ")}.` : ""} Only findings affecting strict blast-radius domains (money/payments, auth/trust boundaries, external sends, data loss/migrations/deletes, privacy/security, or the matched strict files) may be marked Blocking; everything else in the PR is Later.`
+    : "Review track: ADVISORY (default). Flag real bugs and debt clearly; the builder fixes what matters and merges after checks pass.";
+  return `${instructions}\n\n${architecture}\n\n${scopeNote}\n\nDebt plan:\n${plan}\n\nPinned diff ${range}:\n${diff}`;
 }
 
 /** The proof a confirm or land review builds on, refused before running when the named model is below the repo policy. */
