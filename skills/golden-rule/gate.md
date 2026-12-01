@@ -3,7 +3,7 @@
 `gate.ts` (tests in `gate.test.ts`, `bun test`) is a `PreToolUse` hook for Claude Code (`~/.claude/settings.json`,
 matcher `Bash|ExitPlanMode`) and Codex (`hooks.json` in `$CODEX_HOME`, else `~/.codex`, the same entry without
 `matcher`), and, as `gate.ts pre-push`, git's pre-push hook for every repo on the machine, whatever harness pushes
-(a global config hook: `git config --global hook.work-on-code.event pre-push` and `hook.work-on-code.command`; it
+(a global config hook: `git config --global hook.golden-rule.event pre-push` and `hook.golden-rule.command`; it
 runs beside a repo's own pre-push hook). It needs [bun](https://bun.sh), by its full path (`which bun`): agents
 often run without `~/.bun/bin` on their PATH, and a hook that cannot start lets everything through.
 
@@ -13,7 +13,7 @@ often run without `~/.bun/bin` on their PATH, and a hook that cannot start lets 
     "PreToolUse": [
       {
         "matcher": "Bash|ExitPlanMode",
-        "hooks": [{ "type": "command", "command": "bun ~/.agents/skills/work-on-code/gate.ts", "timeout": 30 }]
+        "hooks": [{ "type": "command", "command": "bun ~/.agents/skills/golden-rule/gate.ts", "timeout": 30 }]
       }
     ]
   }
@@ -41,7 +41,8 @@ Docs, memory and data are never gated: any `.md`, `.txt`, `.csv`, `.jsonl` or `.
 under `docs/`, `memory/`, `data/` or `reports/`, except agent instructions (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`,
 `prompts/`, `skills/`, `.claude/`, `.agents/`, `.cursor/`, `docs/agents/`; both names of a renamed file count). A repository that holds only data marks itself with
 a `.data-repo` file at its root. There any non-script file counts as data except instructions and the root
-`.work-on-code.json` reviewer policy. A data-only push or PR skips review. Dry runs and tags pass too.
+`.work-on-code.json` reviewer policy. A data-only push or PR skips review. Dry runs and tags pass too. For a scratch
+POC repo without `.work-on-code.json`, `POC=1 git push …` bypasses the push-to-main gate (and logs `bypassed_poc`).
 
 The gate looks for the nearest `debt-verdict` status at most 20 first-parent commits back from the head, so its
 hook stays inside its timeout. The status description is capped at GitHub's 140 characters, which limits the base

@@ -109,8 +109,10 @@ if __name__ == "__main__":
 
     gates = [r for r in runs if r.get("event") == "gate"]
     if gates:
-        reasons = Counter((r.get("app", "unknown"), str(r.get("why", ""))[:70]) for r in gates)
-        print(f"\ngate denials: n={len(gates)}")
+        bypasses = sum(1 for r in gates if r.get("outcome") == "bypassed_poc")
+        denials = [r for r in gates if r.get("outcome") != "bypassed_poc"]
+        reasons = Counter((r.get("app", "unknown"), str(r.get("why", ""))[:70]) for r in denials)
+        print(f"\ngate: denials={len(denials)}, poc_bypasses={bypasses}")
         for (app, why), cnt in reasons.most_common(5):
             print(f"  {cnt:4d}  [{app}] {why}")
 

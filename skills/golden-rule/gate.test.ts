@@ -943,3 +943,28 @@ console.log(JSON.stringify({ type: "result", is_error: false, result: "Verdict: 
     event: "review", app: "t3", outcome: "error",
   });
 }, 30_000);
+
+test("POC=1 bypasses push-to-main on scratch repos without .work-on-code.json, refused when policy exists", () => {
+  const c = (cwd: string, cmd: string) => sh(cwd, `git -c user.name=t -c user.email=t@t ${cmd}`);
+  sh(root, "git init -q --bare -b main poc-origin.git && git clone -q poc-origin.git poc-repo");
+  const pocDir = join(root, "poc-repo");
+  sh(pocDir, "echo 1 > app.ts && git add app.ts");
+  c(pocDir, "commit -q -m init && git push -q origin main && git remote set-head origin main");
+  sh(pocDir, "echo 2 > app.ts && git add app.ts");
+  c(pocDir, "commit -q -m spike");
+  expect(gate(pocDir, "git push origin main")).toBe(2);
+  expect(gate(pocDir, "POC=1 git push origin main")).toBe(0);
+  expect(gate(pocDir, "env POC=1 git push origin main")).toBe(0);
+  // Once a repo commits .work-on-code.json on main, POC=1 is refused (fail-closed on production repos).
+  sh(pocDir, `echo '{"strict":["src/**"]}' > .work-on-code.json && git add .work-on-code.json`);
+  c(pocDir, "commit -q -m policy && git push -q origin main");
+  sh(pocDir, "echo 3 > app.ts && git add app.ts");
+  c(pocDir, "commit -q -m prod-code");
+  expect(gate(pocDir, "POC=1 git push origin main")).toBe(2);
+  const prePushBlocked = Bun.spawnSync(["bun", GATE, "pre-push", "origin"], {
+    cwd: pocDir,
+    env: { ...process.env, HOME: testHome, POC: "1" },
+    stdin: new TextEncoder().encode(`refs/heads/main ${sh(pocDir, "git rev-parse HEAD")} refs/heads/main ${sh(pocDir, "git rev-parse origin/main")}\n`),
+  });
+  expect(prePushBlocked.exitCode).toBe(2);
+});

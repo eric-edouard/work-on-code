@@ -14,7 +14,7 @@ touches **that the plan does not name** (every one when there is no plan), list 
 or decides it (file:line) and the `rg` you ran. For what the plan names, check its inventory still holds.
 
 **1. Drift and architecture.** Does the diff do what the plan says (shape, state, deletes)? For everything outside
-the plan (everything, with no plan), answer each question in `~/.agents/skills/work-on-code/architecture.md` with
+the plan (everything, with no plan), answer each question in `~/.agents/skills/golden-rule/architecture.md` with
 evidence. Did it reduce debt? Name it. If the PR touches a strict blast-radius domain under a default-track plan, say so.
 
 **2. Correctness:** bugs, races, ordering, reachable edge cases, error handling that loses data, security at trust boundaries.

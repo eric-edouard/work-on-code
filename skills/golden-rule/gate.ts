@@ -181,6 +181,9 @@ export const isData = (path: string, inDataRepo = false, design: Bun.Glob[] = []
 /** Whether `base` (a default branch as its remote has it) carries `.data-repo`: committed and reviewed, never a stray local file. */
 const dataRepo = (dir: string, base: string) => base !== "" && run(dir, ["git", "cat-file", "-e", `${base}:.data-repo`]) !== null;
 
+/** Whether `base` carries a committed `.work-on-code.json` policy (production repos that must never be POC-bypassed). */
+const hasPolicyOnBase = (dir: string, base: string) => base !== "" && run(dir, ["git", "cat-file", "-e", `${base}:${POLICY_FILE}`]) !== null;
+
 /** The files the commits of `range` (by default those of `src` not yet on origin) change that are not data, as `base` decides it. */
 function codeIn(dir: string, base: string, src: string, range = [src, "--not", "--remotes=origin"]) {
   const files = run(dir, ["git", "log", "--format=", "--name-only", "--no-renames", ...range]);
@@ -191,7 +194,7 @@ function codeIn(dir: string, base: string, src: string, range = [src, "--not", "
   return [...new Set(files.split("\n").filter(Boolean))].filter((f) => !isData(f, all));
 }
 
-function checkPush(dir: string, args: string[]) {
+function checkPush(dir: string, args: string[], poc = false) {
   const opts = args.filter((a) => a.startsWith("-"));
   if (opts.includes("--dry-run") || opts.includes("-n")) {
     return;
@@ -216,16 +219,23 @@ function checkPush(dir: string, args: string[]) {
       continue;
     }
     // A data-only push (a job's report, log or recap) goes straight to the default branch; code goes through a PR.
-    refuseCode(branch, codeIn(dir, `origin/${branch}`, from === "" || refspecs.length === 0 ? "HEAD" : from));
+    const base = `origin/${branch}`;
+    refuseCode(dir, base, branch, codeIn(dir, base, from === "" || refspecs.length === 0 ? "HEAD" : from), poc);
   }
 }
 
-function refuseCode(branch: string, code: string[]) {
-  if (code.length > 0) {
-    deny(
-      `pushing code to ${branch}, the default branch, is not allowed (${code.slice(0, 5).join(", ")}${code.length > 5 ? ", …" : ""}). Push a branch, open a PR, run work-on-code, then merge with gh pr merge. Docs, memory and data (not agent instructions) may go straight to ${branch}.`
-    );
+function refuseCode(dir: string, base: string, branch: string, code: string[], poc = false) {
+  if (code.length === 0) return;
+  if (poc) {
+    if (hasPolicyOnBase(dir, base)) {
+      deny(`POC=1 bypass is not allowed on a repository with ${POLICY_FILE}. Push a branch and open a PR.`);
+    }
+    logRun({ event: "gate", outcome: "bypassed_poc", cwd: dir, branch });
+    return;
   }
+  deny(
+    `pushing code to ${branch}, the default branch, is not allowed (${code.slice(0, 5).join(", ")}${code.length > 5 ? ", …" : ""}). Push a branch, open a PR, run golden-rule, then merge with gh pr merge. Docs, memory and data (not agent instructions) may go straight to ${branch}; for a scratch POC repo (without ${POLICY_FILE}), prefix with POC=1.`
+  );
 }
 
 /**
@@ -233,7 +243,7 @@ function refuseCode(branch: string, code: string[]) {
  * `lines` its stdin, `<local ref> <local sha> <remote ref> <remote sha>` per ref. Code to the default branch is refused as
  * `checkPush` refuses it; tags, deletions and other branches pass.
  */
-export function checkPrePush(dir: string, remote: string, lines: string) {
+export function checkPrePush(dir: string, remote: string, lines: string, poc = process.env.POC === "1") {
   const named = !/[/:]/.test(remote);
   const protectedBranches = defaults(dir, named ? remote : "origin");
   for (const line of lines.split("\n").filter(Boolean)) {
@@ -242,8 +252,9 @@ export function checkPrePush(dir: string, remote: string, lines: string) {
     if (/^0+$/.test(local) || branch === ref || !protectedBranches.includes(branch)) {
       continue;
     }
+    const base = named ? `${remote}/${branch}` : "";
     const range = /^0+$/.test(remoteSha) ? [local, "--not", named ? `--remotes=${remote}` : "--remotes"] : [`${remoteSha}..${local}`];
-    refuseCode(branch, codeIn(dir, named ? `${remote}/${branch}` : "", local, range));
+    refuseCode(dir, base, branch, codeIn(dir, base, local, range), poc);
   }
 }
 
@@ -488,10 +499,11 @@ function checkCodexExec(launched: string[], stdin: boolean) {
  * Each simple command of a script: its program's words, the folder it runs in (following `cd`) and whether its stdin is
  * not the caller's; `sh -c "<script>"` is walked as its own script.
  */
-export function* walk(script: string, from: string, split = commands(script)): Generator<{ w: string[]; cwd: string; stdin: boolean }> {
+export function* walk(script: string, from: string, split = commands(script)): Generator<{ w: string[]; cwd: string; stdin: boolean; poc: boolean }> {
   let cwd = from;
   for (const raw of split) {
     const w = program(raw);
+    const poc = process.env.POC === "1" || raw.slice(0, raw.length - w.length).includes("POC=1");
     const [cmd, ...args] = w;
     const c = SHELL.test(cmd ?? "") ? args.findIndex((a) => /^-\w*c$/.test(a)) : -1;
     if (cmd === "cd" && args[0]) {
@@ -499,7 +511,7 @@ export function* walk(script: string, from: string, split = commands(script)): G
     } else if (c >= 0) {
       yield* walk(args[c + 1] ?? "", cwd);
     } else {
-      yield { w, cwd, stdin: raw.stdin === true };
+      yield { w, cwd, stdin: raw.stdin === true, poc };
     }
   }
 }
@@ -546,13 +558,13 @@ function checkBaseMerge(dir: string, args: string[]) {
 }
 
 function check(script: string, from: string, split = commands(script)) {
-  for (const { w, cwd, stdin } of walk(script, from, split)) {
+  for (const { w, cwd, stdin, poc } of walk(script, from, split)) {
     const [cmd, ...args] = w;
     // The program `timeout <duration>` runs (options before the duration are not read), else the command's own.
     checkCodexExec(cmd === "timeout" ? w.slice(2) : w, stdin);
     const git = gitCall(w, cwd);
     if (git?.args[0] === "push") {
-      checkPush(git.dir, git.args.slice(1));
+      checkPush(git.dir, git.args.slice(1), poc);
     } else if (git?.args[0] === "merge" || git?.args[0] === "pull") {
       checkBaseMerge(git.dir, git.args);
     } else if (cmd === "gh") {
