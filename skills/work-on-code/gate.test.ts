@@ -712,3 +712,159 @@ test("a branch merges its base only on a conflict; the default branch pulls free
   sh(feat, "git fetch -q");
   expect(gate(feat, "git merge origin/main")).toBe(0); // a real conflict
 });
+
+test("review.ts small-fix skips the LLM confirm on a small tested fix, and respects explicit repo policies", () => {
+  const c = (cwd: string, cmd: string) => sh(cwd, `git -c user.name=t -c user.email=t@t ${cmd}`);
+  sh(root, "git clone -q origin.git sf-repo");
+  const dir = join(root, "sf-repo");
+  const sha = (ref: string) => Bun.spawnSync(["git", "rev-parse", ref], { cwd: dir }).stdout.toString().trim();
+  const base = sha("HEAD");
+  sh(dir, "git checkout -q -b pr && echo 'export const a = 1;' > app.ts && echo 'export const x = 1;' > other.ts && git add app.ts other.ts");
+  c(dir, "commit -q -m feat");
+  const fullSha = sha("HEAD");
+  const posted = join(root, "sf-posted");
+  const reportsDir = join(dir, ".git", "work-on-code");
+  sh(dir, `mkdir -p "${reportsDir}"`);
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix app.ts:1\nVerdict: rework needed\n");
+  const policy = JSON.stringify({ reviewer: { models: ["gpt-review"], effort: "medium" } });
+  const policyTree = JSON.stringify({ truncated: false, tree: [{ path: ".work-on-code.json", mode: "100644" }] });
+  const failedFull = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:00:00Z",
+    id: 1,
+  };
+  const runSf = (head: string, extra: Record<string, string> = {}, fullStatus = failedFull) =>
+    Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "9", "small-fix"], {
+      cwd: root,
+      env: fakeGh({
+        PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }),
+        POSTED: posted,
+        REVIEWED: fullSha,
+        STATUSES: JSON.stringify([[fullStatus]]),
+        COMPARE: JSON.stringify({ commits: chain(head, fullSha), files: [{ filename: "app.ts" }, { filename: "other.ts" }] }),
+        ...extra,
+      }),
+    });
+
+  // Small 1-line fix: refused until check-passed verifies tests passed on HEAD^{tree}.
+  sh(dir, "echo 'export const a = 2;' > app.ts && git add app.ts");
+  c(dir, "commit -q -m fix");
+  const fixed = sha("HEAD");
+  expect(runSf(fixed).stderr.toString()).toContain("passing check");
+  expect(existsSync(posted)).toBe(false);
+
+  // With check-passed matching HEAD^{tree}, small-fix succeeds with zero LLM run and posts the confirm status.
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  const ok = runSf(fixed);
+  expect(ok.exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`confirm no debt added | small-fix none | main@${base}`);
+  unlinkSync(posted);
+
+  // Gate accepts the small-fix confirm in a repo with no explicit reviewer policy.
+  const sfStatus = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "success",
+    description: `confirm no debt added | small-fix none | main@${base}`,
+    created_at: "2026-12-01T00:01:00Z",
+    id: 2,
+  };
+  const mergeEnv = fakeGh({
+    PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: fixed }),
+    REVIEWED: fixed,
+    FULL: fullSha,
+    STATUSES: JSON.stringify([[sfStatus]]),
+    FULL_STATUSES: JSON.stringify([[{ ...failedFull, state: "failure" }]]),
+    COMPARE: JSON.stringify({ commits: chain(fixed, fullSha), files: [{ filename: "app.ts" }], behind_by: 0 }),
+  });
+  expect(
+    Bun.spawnSync(["bun", GATE], {
+      env: mergeEnv,
+      stdin: new TextEncoder().encode(JSON.stringify({ cwd: dir, tool_input: { command: `gh pr merge 9 --match-head-commit ${fixed}` } })),
+    }).exitCode,
+  ).toBe(0);
+
+  // Refuses small-fix on an unchanged head after a failed confirm (never replaces failure with success on same SHA).
+  const failedConfirm = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `confirm rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:01:00Z",
+    id: 2,
+  };
+  expect(
+    runSf(fixed, {
+      REVIEWED: fixed,
+      FULL: fullSha,
+      STATUSES: JSON.stringify([[failedConfirm]]),
+      FULL_STATUSES: JSON.stringify([[failedFull]]),
+    }).stderr.toString(),
+  ).toContain("already has a failed review");
+  expect(existsSync(posted)).toBe(false);
+
+  // Refuses small-fix after a failed land review (requires a full review).
+  const failedLand = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `land rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:01:00Z",
+    id: 2,
+  };
+  sh(dir, "echo 'export const a = 3;' > app.ts && git add app.ts");
+  c(dir, "commit -q -m after-land");
+  const afterLand = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(
+    runSf(afterLand, {
+      REVIEWED: fixed,
+      FULL: fullSha,
+      STATUSES: JSON.stringify([[failedLand]]),
+      FULL_STATUSES: JSON.stringify([[failedFull]]),
+      COMPARE: JSON.stringify({ commits: chain(afterLand, fixed, fullSha), files: [{ filename: "app.ts" }] }),
+    }).stderr.toString(),
+  ).toContain("failed land review");
+
+  // Refuses root path matching only as a substring of a nested cited path (src/app.ts != app.ts).
+  sh(dir, `git reset -q --hard ${fixed}`);
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix src/app.ts:1\nVerdict: rework needed\n");
+  expect(runSf(fixed).stderr.toString()).toContain("no exact file path");
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix app.ts:1\nVerdict: rework needed\n");
+
+  // Refuses small-fix when the saved full review report is missing.
+  unlinkSync(join(reportsDir, `${fullSha}.md`));
+  expect(runSf(fixed).stderr.toString()).toContain("report of");
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix app.ts:1\nVerdict: rework needed\n");
+
+  // Refuses small-fix when the repo enforces an explicit reviewer policy.
+  expect(runSf(fixed, { TREE: policyTree, POLICY: policy }).stderr.toString()).toContain("reviewer policy");
+
+  // Refuses an unrelated edit touching no file cited in the full review report.
+  sh(dir, `git reset -q --hard ${fullSha}`);
+  sh(dir, "echo 'export const x = 2;' > other.ts && git add other.ts");
+  c(dir, "commit -q -m unrelated");
+  const unrelated = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(runSf(unrelated).stderr.toString()).toContain("no exact file path named in the full review report");
+
+  // Refuses a newly added code file.
+  sh(dir, `git reset -q --hard ${fullSha}`);
+  sh(dir, "echo 'export const b = 1;' > extra.ts && git add extra.ts");
+  c(dir, "commit -q -m add-file");
+  const withNew = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(runSf(withNew, { COMPARE: JSON.stringify({ commits: chain(withNew, fullSha), files: [{ filename: "app.ts" }, { filename: "extra.ts" }] }) }).stderr.toString()).toContain("newly added code files");
+
+  // Refuses a fix exceeding the line limit.
+  sh(dir, `git reset -q --hard ${fullSha}`);
+  sh(dir, "seq 1 45 | sed 's/^/export const v/' | sed 's/$/ = 1;/' > app.ts && git add app.ts");
+  c(dir, "commit -q -m big-fix");
+  const big = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(runSf(big).stderr.toString()).toContain("limit 40");
+}, 30_000);

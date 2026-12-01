@@ -62,19 +62,25 @@ the last step mostly confirms.
   `builds`, the tier table's main-session builds go to pi too: the main session writes no code; each build is a fresh
   writable run (brief: the plan, the files, the tests to run; build only: no plan, verdict, commit or PR), then the
   main session reads the diff, runs the tests and commits. A failed launch falls back like any pick.
-- Before the plan or the first delegation, whichever comes first, the main session checks each CLI the picks name is set
-  up, then asks its questions at once, in its harness's question tool (Claude: `AskUserQuestion`), one question each,
-  and the answers hold for the session: normal, fast or ultrafast mode (below); the picks' other CLI or not; each
-  optional pick or not, by its name. Set up: `command -v` finds it, and for `codex`, `codex login status` says logged
-  in; for `pi`, `[ -n "$(<key command>)" ]` (never print the key) and `pi --list-models <model id>` lists that exact id.
-  A CLI not set up gets no question and its picks are ignored; say so in one line. The user naming an optional pick
-  later ("deepseek") turns it on. A delegate keeps the session's answers from its brief; no one to ask (loop, headless,
-  cloud): apply the picks, normal mode, no optional pick.
-- Everything below names ranks, never models. A higher rank than a step names, or a higher effort, only when the user
-  asks. Launch every delegate with its rank's model: a Claude subagent without `model:` inherits the session's,
-  usually frontier.
-- Delegated builds run at junior rank on the session's own CLI (frontier for hard tier, junior for mechanical volume); per-user picks never move
-  them, an optional pick with `builds` still does.
+- Before the plan or the first delegation, whichever comes first, check each CLI the picks name is set up (`command -v`, `codex login status`, and for `pi` `[ -n "$(<key command>)" ]` + `pi --list-models <model id>`; ignore any not set up and say so in one line), inspect live subscription usage (from `~/.t3/userdata/settings.json` and `usage-scan-cache-v17.json` when on Mac), then present **one clear question with 3 plain-English, usage-aware propositions** tailored to the task's tier and current load (e.g. **1. Balanced (Recommended)** — lightest fresh providers + cross-provider review; **2. Fast & Light** — fast mode, junior/fast builder, small-fix confirm skip; **3. Careful / Max Quality** — strongest fresh provider + independent cross-provider review), plus any configured optional pick (e.g. `deepseek`) if set up. Never burn a heavily loaded frontier model (`codex` frontier) by default; always pair the reviewer from a **different provider** than the builder when two review-capable providers are available. A delegate keeps the session's answers from its brief; no one to ask (loop, headless, cloud): apply the picks, normal mode, no optional pick.
+- Everything below names ranks, never models (never hardcode a model slug anywhere). A higher rank than a step names, or a higher effort, only when the user asks. Launch every delegate with its rank's model: a Claude subagent without `model:` inherits the session's, usually frontier.
+- Delegated builds run at junior rank on the session's own CLI (frontier for hard tier, junior for mechanical volume); per-user picks never move them, an optional pick with `builds` still does.
+
+## T3 Code: live visibility
+
+When T3 Code is running locally (`t3 status`), prefer it over invisible headless CLIs so the owner sees live progress on Mac and phone and can pick providers based on current usage:
+- **Single delegated runs** (inventory, plan design/review, watcher, builder): launch visible threads with `t3 thread start <project> "<prompt>" --title "<step>" --provider <instanceId> --model <slug> [--option <effort>] [--worktree <ref> --branch <name>] --wait --json`; send incremental updates (like the watcher's next commit range) to the same thread with `t3 thread send <threadId> "<msg>" --wait --json`. Fall back to raw CLIs (`codex exec`, `claude -p`, `pi`) when T3 is unavailable or outside the Mac.
+
+## Signing every step (model provenance)
+
+Every step leaves a standard, queryable signature (`<provider>/<model> (effort: <effort>)`) — no code comments or git tags:
+- **Git commits (build, fix):** end every commit message with standard git trailers (blank line before them):
+  ```
+  Agent-Model: <provider>/<model> (effort: <effort>)
+  Agent-Step: build | fix-1 | fix-2
+  ```
+  Query anytime with `git log --format='%h %s | %(trailers:key=Agent-Model,valueonly,separator= )'`.
+- **Plan & Verdict:** include `Signed: <provider>/<model> (<effort>)` in `## Debt plan` and `## Debt verdict` (PR body); `review.ts` also logs `provider`, `model` and `effort` to `~/.agents/work-on-code-runs.jsonl`.
 
 ## Tier: decided once, written in the plan
 
@@ -89,7 +95,7 @@ the last step mostly confirms.
 
 - A pure rename or move (identifiers, paths, comments, docs; tests changed only by the same renames; no behavior
   change) is small tier at any size: a junior verdict and its confirms, never a higher rank.
-- Verdict effort: medium; high for hard tier. A reviewer that returns no `Verdict:` (a refusal, an empty report):
+- Verdict effort: **medium by default**; **high only for hard-tier work on strict paths** (auth, payments, sends, migrations, trust boundaries, concurrency). A reviewer that returns no `Verdict:` (a refusal, an empty report):
   rerun once on the other CLI at the same rank.
 - A small-tier reviewer that finds a function, type, module or concept added says so: the tier was wrong, redo the
   verdict as standard.
@@ -164,24 +170,8 @@ Everything of fast mode, and:
   - Past 300k with auto-compaction off: end the turn asking the user to run `/compact`, with the line to paste: `/compact ` plus `compact.md`'s text; once per threshold, never go on silently. Elsewhere, compact with its text.
   - Claude sessions and agents compact at 300k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
   - A screenshot is costly: take one only to judge visuals, at reduced scale when possible; read state from the accessibility or text tree.
-- **Builders** (one per bundle item, see Bundles): the brief names the files and the tests to run, and it runs only those while iterating, with output short and files read by range. It commits
-  after each fix; a stalled builder (no output past its watchdog) is stopped and replaced by a finisher that starts
-  from the branch's commits and never rebuilds. Work from test passes: one PR per round, and a pass reported while that
-  PR is open folds its fixes into it before the verdict.
-- **Thin orchestrator** (a session running several builders): it plans, launches and relays; it acts only when woken.
-  - Each open bundle of the plan's checklist names its dependencies (`needs: <bundle>`). In-session subagent builders
-    are light: what loads the machine is what they trigger (checks, app builds, simulators), which the repo's
-    heavy-job slot limits; with no such slot, the plan caps them (default 4). Builders launched as local CLI runs
-    (`codex exec`, `claude -p`, `pi`) cap at 4.
-  - On every wake, before ending the turn, for each bundle whose dependencies are met and that has no live builder,
-    it launches the bundle's first uncommitted item, every launch counting toward any cap.
-  - In Claude, a session heartbeat (`CronCreate`, every ~30 minutes) wakes it for the same refill: a wake, not a
-    status poll, so agents ending together never leave ready work idle. Delete it when the checklist is done.
-  - Landing (verdict step 6) is started by one background lander per repo: it runs `land.ts`, has a junior do the
-    base rounds and updates verdict lines; never the orchestrator in the foreground.
-  - A dependent bundle starts, once the parent bundle's PR is open, from its branch, never waiting for its
-    merge (a stacked PR: an exception to re-cutting into one bundle). After the parent merges, retarget it to the
-    default branch and rerun the review against that base.
+- **Builders** (one per bundle item, see Bundles): the brief names the files, the tests to run, and the `Agent-Model` commit trailer. It runs only those tests while iterating, commits after each fix, and stops if stalled (replaced by a finisher starting from the branch's commits). Work from test passes: one PR per round, and a pass reported while that PR is open folds its fixes into it before the verdict.
+- **Multi-bundle orchestration:** cap concurrent heavy local CLIs (`codex exec`, `claude -p`, `pi`) at 4, launch dependent bundles from the parent PR's branch once open (retarget and re-review after the parent merges), and run `land.ts` in the background rather than in the foreground.
 
 ## Plan (before code)
 
@@ -191,6 +181,7 @@ and `n/a: <why>`):
 ```
 ## Debt plan
 Tier: small | standard | hard: <the trigger>
+Signed: <provider>/<model> (<effort>)
 Inventory: every place that already defines or decides what this touches (file:line), and the rg you ran
 Shape: where the one source of truth lives, and what is reshaped first so the feature fits it
 State: each new piece of state, its owner, and whether it is per item or global
@@ -248,21 +239,16 @@ request or a related cleanup.
    Blocking item with no reachable input is `Later`: say so in the report, do not fix it. Before pushing, the fixer
    checks every Blocking item and every instance the report lists against its own diff, each fixed (file:line) or
    why not: a missed instance costs a round.
-4. **At most three review rounds: the full review, then up to two confirms.** After fixing, push and run a confirm
-   (junior rank, medium effort, any fix size: intern at low effort wrote `rework needed` over all-fixed reports; a repo's reviewer policy binds it too): `cd ~ && bun
-   ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> medium`. It reads the full
-   review's report (kept by `review.ts` on this machine) and the fixes alone. A new full review only when a confirm
-   says `Reshaped: yes`, and it restarts the three rounds. A fix answers its finding and nothing more: each extra line
-   is new review surface. After the second confirm the loop stops (`review.ts` refuses a third): what is still
-   Blocking means `rework needed`, split out as a rework PR or brought to the user; never start a full review on your
-   own to clear it (`review.ts` refuses that and a review of a base-only merge: see gate.md). List each fix below.
-   Track `Later` findings in one `debt` issue.
-5. **Write the report for people** under `## Debt verdict` in the PR description. Replace the previous report
-   with `gh pr edit --body-file`, or `gh api -X PATCH repos/{owner}/{repo}/pulls/{n} -F body=@file`.
+4. **At most three review rounds: the full review, then up to two confirms — and skip the LLM confirm on small tested fixes.**
+   - **Small-fix fast path:** when the Blocking fixes touch at most 40 changed non-data lines, add no new code files, and the repo check/tests pass, push and run `cd ~ && bun ~/.agents/skills/work-on-code/review.ts <checkout> <pr> small-fix` (zero LLM tokens; posts `confirm no debt added | small-fix none | …`).
+   - **Larger fixes:** push and run a confirm (junior rank, medium effort; a repo's reviewer policy binds it too): `cd ~ && bun ~/.agents/skills/work-on-code/review.ts <checkout> <pr> confirm <codex|claude> <model> medium`. It reads the full review's report and the fixes alone. A new full review only when a confirm says `Reshaped: yes`, and it restarts the three rounds. A fix answers its finding and nothing more: each extra line is new review surface.
+   - **Hard stop (no rabbit holes):** after confirm #1 fails on a tricky fix, prefer asking the user (or T3 `ask()`) before spending another round; after confirm #2 the loop stops (`review.ts` refuses a third). **Never close and reopen a PR to reset the confirm limit**, and never start a second full review on your own (`review.ts` refuses that and base-only merges: see `gate.md`). Track `Later` findings in one `debt` issue.
+5. **Compound & write the report for people** under `## Debt verdict` in the PR description. If the review's `Compound:` line names a repeatable bug class that a fast lint, test or one-line `AGENTS.md` rule would catch in seconds, add it or file a `compound` issue so reviewers never spend time on it again. Replace the previous report with `gh pr edit --body-file`, or `gh api -X PATCH repos/{owner}/{repo}/pulls/{n} -F body=@file`.
 
    ```
    ## Debt verdict
    Reviewed: <full sha the reviewer saw>
+   Signed: <provider>/<model> (<effort>)
    Verdict: debt reduced | no debt added | debt added | rework needed
    Plan: matched | drifted: <what, and whether the plan was updated> | none (full review)
    Net lines: +<added> / −<deleted>
@@ -272,6 +258,7 @@ request or a related cleanup.
    Reworks: <each item with its task or PR link, or "none">
    Kept on purpose: <each item with its reason, or "none">
    Fixes after review: <each fix a confirm checked, or "none">
+   Compound: <fast check/rule added or filed, or "none">
    ```
 
    "rework needed" cannot merge. "debt added" can, only when each item is a tracked rework or kept on purpose.
