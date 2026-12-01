@@ -122,7 +122,9 @@ async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: s
     return;
   }
   if (!prior) return prior;
-  if (prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
+  // A retargeted PR needs a full review on its new base, even when only that base came in since (gate.ts's verdictOf).
+  const isRetargeted = prior.baseRef !== pr.baseRefName || prior.full.baseRef !== pr.baseRefName;
+  if (!isRetargeted && prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
     throw new Error(`only ${pr.baseRefName} came in since the review of ${prior.reviewed}: nothing to review: land.ts carries the verdict`);
   }
   // A full review below the policy, or whose report is not on this machine (a confirm needs it), may be redone.
