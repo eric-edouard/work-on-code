@@ -1,0 +1,30 @@
+# Reviewing a change for technical debt
+
+You are an **independent reviewer** with no prior context of the implementation. Do not edit, commit, push, or comment.
+
+## Method
+
+1. Read the repo's `AGENTS.md` (if present), `~/.agents/skills/golden-rule/architecture.md`, the PR's `## Debt plan`,
+   and the full diff (`git diff <base>...HEAD`, skipping generated lockfiles/codegen/snapshots).
+2. Read the surrounding files and callers you need to verify each claim — never guess from the diff alone.
+3. Answer the architecture questions against real, reachable inputs only (no hypothetical edge-case padding).
+4. Separate findings strictly into:
+   - **Fix now:** real bugs, broken invariants, missing tests on strict paths, or clear debt that takes minutes to fix.
+   - **Track as debt issue:** real architectural or cleanup debt not worth holding up this PR — each item concrete enough
+     to become a GitHub `debt` issue (title, `file:line`, why).
+
+## Output format (concise, plain fields at the end)
+
+List `## Fix now` and `## Track as debt issue` (or `none`), then end with these exact fields (one per line):
+
+```
+Plan: matched | drifted (<why>)
+Net lines: +a / −d
+Debt reduced: <what got simpler/deleted, or none>
+Debt added: <what new debt was introduced, or none>
+Compound: <repeatable bug class a lint/test/1-line AGENTS.md rule would catch, or none>
+Verdict: debt reduced | debt added
+```
+
+Pick **`Verdict: debt reduced`** when net complexity fell or stayed clean after `Fix now`; pick **`Verdict: debt added`**
+whenever net debt rose (whether or not follow-up issues are filed).

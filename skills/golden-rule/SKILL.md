@@ -1,0 +1,99 @@
+---
+name: golden-rule
+description: >
+  Production code discipline under one rule: every change leaves less technical debt than before. Read before planning,
+  writing, fixing, reviewing, or merging production code (bypass for POCs, throwaway spikes, or prototypes by judgment —
+  no marker file needed). Single-thread-first: one warm thread owns read → plan → build → fix; independent native
+  subagent review produces debt reduced or debt added + tracked debt issues (no gating hooks, no confirm loops). For
+  AFK T3 workflows or multi-provider orchestration, invoke orchestrate-code explicitly.
+---
+
+# golden-rule
+
+**Production code only — bypass for POCs.** If the work is a throwaway POC, spike, or prototype, rely on your judgment
+and skip this skill completely (no `.poc` file needed).
+
+**Every production change leaves less technical debt than before, features included.** Negative net lines is the target;
+deleting code is the best outcome. Deterministic checks (`bun run check`, tests, lints) are the hard gate; an
+independent native subagent review gives honest debt signal without blocking loops.
+
+## Single-thread-first (default)
+
+- **Stay in your one warm thread** for read → plan → build → fix (faster, 2×–5× fewer tokens, zero handoff loss). Use
+  the session model you are already in — never run a 3-proposition model interview or offload ordinary builds to T3 or
+  shell CLIs.
+- **Delegate only for 3 jobs**, using **native live subagents** in your host app (visible in UI, never opaque CLI
+  scripts):
+  1. **Noisy bulk read-only scans / log triage** (offload `rg` sweeps, caller inventories, or huge logs to a cheap
+     `intern` / fast subagent so the main thread stays lean).
+  2. **True parallel independent fan-out** (N unrelated files, modules, or repos at once).
+  3. **Fresh independent review** — **zero context of the implementation**: pass only the git diff range, the PR's
+     `## Debt plan`, `architecture.md`, and `verdict-review.md` (or `plan-review.md`).
+- For AFK T3 durable workflows or multi-provider routing, invoke the opt-in `orchestrate-code` skill explicitly.
+
+## Before coding
+
+- Read the area, its callers, and its data end to end. State assumptions; if a request reads two ways, ask.
+- Before bolting a feature on, ask what shape makes it *and* existing code simpler, and restructure first.
+- Verdict on the foundation: **sound** (smallest clean diff), **shaky** (fix foundation first — no behavior flags,
+  duplicated logic, synced copies, or timeouts hiding races), or **wrong** (propose rebuilding or file a `debt` issue).
+- When adding a function, type, module, or concept, read `architecture.md` first.
+
+## Two tracks
+
+| | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `{"strict": ["glob/..."]}` paths; `"design"` globs skip review) |
+|---|---|---|
+| **Plan** | 1-line `## Debt plan` (shape + deletes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` subagent |
+| **Build** | Same warm thread (sign commits with `Agent-Model` trailer) | Same warm thread (sign commits with `Agent-Model` trailer) |
+| **Tests** | Fast tests on core logic; run UI/scripts to verify | Full regression coverage on every strict path |
+| **Review** | 1 fresh independent native subagent (`verdict-review.md`) | 1 fresh independent native subagent (`verdict-review.md`, strongest available model) |
+
+## Plan & signing
+
+Every plan ends with `## Debt plan` (copied into the PR description; delete `PLAN.md` at PR time):
+
+```
+## Debt plan
+Track: default | strict (<trigger>)
+Signed: <provider>/<model> (effort: <effort>)
+Inventory: <Default: 1-line summary | Strict: file:line + rg ran>
+Shape: where the one source of truth lives and what simplifies first
+State: <each new piece of state and its owner, or "none">
+Deletes: what goes (dead paths, old names, duplicates)
+Net lines: expected +a / −d
+```
+
+End every build/fix commit message with standard git trailers (blank line before them):
+```
+Agent-Model: <provider>/<model> (effort: <effort>)
+Agent-Step: build | fix-1
+```
+
+## Review, track debt & merge
+
+1. **Push branch & open PR** (the repo's `.githooks/pre-push` / CI runs deterministic checks).
+2. **Spawn one fresh independent native subagent** (read-only, **no implementation context** — do not summarize your
+   reasoning or justify choices). Give it only:
+   - The repo checkout path and `git diff <base>...HEAD`
+   - The PR's `## Debt plan`
+   - Instructions to read `~/.agents/skills/golden-rule/verdict-review.md` and
+     `~/.agents/skills/golden-rule/architecture.md`
+3. **Act on the review (no confirm loop):**
+   - Fix real bugs (`Fix now`) in your warm thread, re-run deterministic checks, and push.
+   - File any remaining technical debt (`Track as debt issue`) as GitHub issues labeled `debt` (with file:line and why)
+     and link them in `## Debt verdict`.
+   - If `Compound:` names a repeatable bug class a fast lint, test, or one-line `AGENTS.md` rule catches in seconds, add
+     it or file a `compound` issue.
+4. **Write `## Debt verdict`** in the PR description:
+   `Track:`, `Signed:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
+   `Tracked issues:`, `Fixes after review:`, `Compound:`.
+5. **Log & merge:** append one cross-app telemetry line with
+   `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
+   merge with `gh pr merge`, and sweep merged worktrees (`worktree-sweep.sh`).
+
+## Telemetry
+
+All `golden-rule` and `orchestrate-code` runs append structured JSONL (`at`, `app`, `event`, `pr`, `track`, `model`,
+`verdict`, `issues`, `net`, `seconds`) to `~/.agents/work-on-code-runs.jsonl` (`0600`), automatically tagging the host
+app (`antigravity`, `claude-code`, `codex`, `t3`, `opencode`, `pi`, `shell`). Analyze anytime with
+`python3 -I ~/.agents/skills/golden-rule/audit.py [days] [project]`.
