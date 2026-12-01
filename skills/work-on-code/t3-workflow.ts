@@ -218,7 +218,7 @@ function trailerInstruction(choice: ModelChoice, stepName: string): string {
   ].join("\n");
 }
 
-function readBasePolicyAt(worktreePath: string, baseRefOid: string): { reviewer?: { models: string[]; effort: string }; strictGlobs: string[] } {
+function readBaseReviewerAt(worktreePath: string, baseRefOid: string): { models: string[]; effort: string } | undefined {
   try {
     const raw = execFileSync("git", ["show", `${baseRefOid}:.work-on-code.json`], {
       cwd: worktreePath,
@@ -226,15 +226,12 @@ function readBasePolicyAt(worktreePath: string, baseRefOid: string): { reviewer?
       timeout: 5_000,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const parsed = JSON.parse(raw) as { reviewer?: { models?: string[]; effort?: string }; strict?: string[] };
-    return {
-      reviewer: parsed.reviewer?.models?.length && parsed.reviewer.effort
-        ? { models: parsed.reviewer.models, effort: parsed.reviewer.effort }
-        : undefined,
-      strictGlobs: Array.isArray(parsed.strict) ? parsed.strict : [],
-    };
+    const parsed = JSON.parse(raw) as { reviewer?: { models?: string[]; effort?: string } };
+    return parsed.reviewer?.models?.length && parsed.reviewer.effort
+      ? { models: parsed.reviewer.models, effort: parsed.reviewer.effort }
+      : undefined;
   } catch {
-    return { strictGlobs: [] };
+    return undefined;
   }
 }
 
@@ -405,16 +402,18 @@ function discoverProviders(
   return { providers: byLoad, options, usageSummary, headline };
 }
 
-function readLatestPostedReviewer(prUrl: string, fallback: string): string {
+function readLatestPostedRun(prUrl: string, fallbackReviewer: string): { reviewer: string; kind?: string } {
   try {
-    if (!existsSync(RUNS_LOG)) return fallback;
+    if (!existsSync(RUNS_LOG)) return { reviewer: fallbackReviewer };
     const lines = readFileSync(RUNS_LOG, "utf8").trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
-      const row = JSON.parse(lines[i]!) as { pr?: string; provider?: string; model?: string; effort?: string };
-      if (row.pr === prUrl && row.model) return `${row.provider ?? "reviewer"}/${row.model} (effort: ${row.effort ?? "default"})`;
+      const row = JSON.parse(lines[i]!) as { pr?: string; kind?: string; provider?: string; model?: string; effort?: string };
+      if (row.pr === prUrl && row.model) {
+        return { reviewer: `${row.provider ?? "reviewer"}/${row.model} (effort: ${row.effort ?? "default"})`, kind: row.kind };
+      }
     }
   } catch {}
-  return fallback;
+  return { reviewer: fallbackReviewer };
 }
 
 function readPrMeta(worktreePath: string, prNumber: number) {
@@ -441,7 +440,6 @@ function runReviewScript(
   prUrl: string,
   fallbackReviewer: string,
   headSha: string,
-  advisoryExpected: boolean,
   extraEnv?: Record<string, string | undefined>,
 ) {
   let stdout = "";
@@ -464,7 +462,7 @@ function runReviewScript(
     stdout = (err.stdout ?? "").toString();
     stderr = (err.stderr ?? err.message ?? "").toString();
   }
-  // Resume cleanly if a full review already ran on this PR (using resolve() for linked worktrees).
+  // Resume cleanly if a full review already ran on this PR, reading the actual posted track from review.ts's run log.
   if (exited !== 0 && stderr.includes("a full review already ran on ")) {
     const prevSha = /a full review already ran on ([0-9a-f]{40})/.exec(stderr)?.[1];
     if (prevSha && args[0]) {
@@ -476,13 +474,15 @@ function runReviewScript(
         if (vm) {
           const verdict = vm[1]!;
           const compound = /^Compound:\s*(.+)$/m.exec(saved)?.[1]?.trim() ?? "none";
+          const posted = readLatestPostedRun(prUrl, fallbackReviewer);
+          const advisory = posted.kind === "advisory";
           return {
-            passed: advisoryExpected || verdict !== "rework needed",
-            advisory: advisoryExpected,
+            passed: advisory || verdict !== "rework needed",
+            advisory,
             reshaped: false,
             verdict,
             compound,
-            reviewer: readLatestPostedReviewer(prUrl, fallbackReviewer),
+            reviewer: posted.reviewer,
             headSha: prevSha,
             report: saved,
           };
@@ -500,14 +500,16 @@ function runReviewScript(
   const verdict = verdictMatch[1]!;
   const compound = /^Compound:\s*(.+)$/m.exec(stdout)?.[1]?.trim() ?? "none";
   const reshaped = /^Reshaped:\s*yes\s*$/mi.test(stdout);
-  const advisory = exited === 0 && advisoryExpected;
+  // Consume the exact track review.ts actually posted (single source of truth in gate.ts prPolicyOf).
+  const posted = readLatestPostedRun(prUrl, fallbackReviewer);
+  const advisory = posted.kind === "advisory" && exited === 0;
   return {
     passed: advisory || verdict !== "rework needed",
     advisory,
     reshaped,
     verdict,
     compound,
-    reviewer: readLatestPostedReviewer(prUrl, fallbackReviewer),
+    reviewer: posted.reviewer,
     headSha,
     report: stdout.trim(),
   };
@@ -560,22 +562,32 @@ function writePrVerdictBody(worktreePath: string, prNumber: number, info: {
   }
 }
 
-function runLandScript(worktreePath: string, prNumber: number, baseCheckedSha?: string): { merged: boolean; exitCode: number; output: string } {
+function runLandScript(worktreePath: string, prNumber: number, baseCheckedSha?: string): {
+  merged: boolean;
+  exitCode: number;
+  baseCheckedHint: string;
+  baseDiffRange: string;
+  output: string;
+} {
   try {
     const out = execFileSync("bun", [join(SKILL_DIR, "land.ts"), String(prNumber)], {
       cwd: homedir(),
       env: { ...process.env, LAND_DIR: worktreePath, ...(baseCheckedSha ? { LAND_BASE_CHECKED: baseCheckedSha } : {}) },
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
+      maxBuffer: 16 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return { merged: true, exitCode: 0, output: out.slice(-2000) };
+    return { merged: true, exitCode: 0, baseCheckedHint: "", baseDiffRange: "", output: out.slice(-2000) };
   } catch (e) {
     const err = e as { status?: number; stdout?: string; stderr?: string; message?: string };
+    const full = `${err.stdout ?? ""}\n${err.stderr ?? err.message ?? "land failed"}`.trim();
     return {
       merged: false,
       exitCode: err.status ?? 1,
-      output: `${err.stdout ?? ""}\n${err.stderr ?? err.message ?? "land failed"}`.trim().slice(-2000),
+      baseCheckedHint: /LAND_BASE_CHECKED=([0-9a-f]{40})/.exec(full)?.[1] ?? "",
+      baseDiffRange: /git diff (\S+) --/.exec(full)?.[1] ?? "",
+      output: full.slice(-2000),
     };
   }
 }
@@ -602,11 +614,10 @@ function* runReviewAndLand(ctx: {
     { returns: ReviewResultSchema },
     Effect.sync(() => {
       const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-      const basePol = readBasePolicyAt(ctx.worktreePath, meta.baseRefOid);
-      const effectiveStrict = ctx.strict || Boolean(basePol.reviewer);
-      const rev = pickCrossProviderReviewer(ctx.providers, ctx.builderDriver, effectiveStrict, false, ctx.reviewerInstanceId, basePol.reviewer);
-      const args = [ctx.worktreePath, String(ctx.prNumber), ...(effectiveStrict ? ["--strict"] : []), rev.cli, rev.model, rev.effort];
-      return runReviewScript(args, meta.url, `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`, meta.headSha, !effectiveStrict, reviewerEnvFor(rev.instanceId));
+      const baseReviewer = readBaseReviewerAt(ctx.worktreePath, meta.baseRefOid);
+      const rev = pickCrossProviderReviewer(ctx.providers, ctx.builderDriver, ctx.strict, false, ctx.reviewerInstanceId, baseReviewer);
+      const args = [ctx.worktreePath, String(ctx.prNumber), ...(ctx.strict ? ["--strict"] : []), rev.cli, rev.model, rev.effort];
+      return runReviewScript(args, meta.url, `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`, meta.headSha, reviewerEnvFor(rev.instanceId));
     }),
   );
 
@@ -617,7 +628,7 @@ function* runReviewAndLand(ctx: {
   const fixNotes: string[] = [];
 
   const needsFix = fullVerdict.advisory
-    ? /\bBlocking\b/i.test(fullVerdict.report) || fullVerdict.verdict === "rework needed"
+    ? fullVerdict.verdict === "rework needed" || /^## Do it\b/m.test(fullVerdict.report)
     : !fullVerdict.passed;
 
   if (needsFix && !fixerChoice) {
@@ -681,14 +692,13 @@ function* runReviewAndLand(ctx: {
         { returns: ReviewResultSchema },
         Effect.sync(() => {
           const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-          const basePol = readBasePolicyAt(ctx.worktreePath, meta.baseRefOid);
-          const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, true, true, ctx.reviewerInstanceId, basePol.reviewer);
+          const baseReviewer = readBaseReviewerAt(ctx.worktreePath, meta.baseRefOid);
+          const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, true, true, ctx.reviewerInstanceId, baseReviewer);
           return runReviewScript(
             [ctx.worktreePath, String(ctx.prNumber), "confirm", rev.cli, rev.model, rev.effort],
             meta.url,
             `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`,
             meta.headSha,
-            false,
             reviewerEnvFor(rev.instanceId),
           );
         }),
@@ -701,14 +711,13 @@ function* runReviewAndLand(ctx: {
           { returns: ReviewResultSchema },
           Effect.sync(() => {
             const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-            const basePol = readBasePolicyAt(ctx.worktreePath, meta.baseRefOid);
-            const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, true, false, ctx.reviewerInstanceId, basePol.reviewer);
+            const baseReviewer = readBaseReviewerAt(ctx.worktreePath, meta.baseRefOid);
+            const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, true, false, ctx.reviewerInstanceId, baseReviewer);
             return runReviewScript(
               [ctx.worktreePath, String(ctx.prNumber), "--strict", rev.cli, rev.model, rev.effort],
               meta.url,
               `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`,
               meta.headSha,
-              false,
               { ...reviewerEnvFor(rev.instanceId), REVIEW_FULL_AGAIN: "confirm said Reshaped: yes" },
             );
           }),
@@ -754,29 +763,25 @@ function* runReviewAndLand(ctx: {
     for (let attempt = 1; !merged && attempt <= 4; attempt++) {
       const landRes = yield* step(
         `land-${attempt}`,
-        { returns: Schema.Struct({ merged: Schema.Boolean, exitCode: Schema.Number, output: Schema.String }) },
+        { returns: Schema.Struct({ merged: Schema.Boolean, exitCode: Schema.Number, baseCheckedHint: Schema.String, baseDiffRange: Schema.String, output: Schema.String }) },
         Effect.sync(() => runLandScript(ctx.worktreePath, ctx.prNumber, baseCheckedSha)),
       );
       merged = landRes.merged;
       landOutput = landRes.output;
-      if (!merged && landRes.exitCode === 3 && attempt < 4) {
-        const shaMatch = /LAND_BASE_CHECKED=([0-9a-f]{40})/.exec(landRes.output);
-        const diffMatch = /git diff (\S+) --/.exec(landRes.output);
-        if (shaMatch?.[1] && diffMatch?.[1]) {
-          const baseProv = ctx.providers.find((p) => Boolean(p.ranks.junior)) ?? ctx.providers[0]!;
-          const baseCheck = yield* agent(`base-review-${attempt}`, {
-            project: ctx.project,
-            interactionMode: "plan",
-            model: toAgentModel({ instanceId: baseProv.instanceId, driver: baseProv.driver, model: baseProv.ranks.junior || baseProv.ranks.frontier, effort: "medium", rank: "junior" }),
-            title: `Base review PR #${ctx.prNumber} (attempt ${attempt})`,
-            brief: `Read ${join(SKILL_DIR, "base-review.md")} and check git diff ${diffMatch[1]} in ${ctx.worktreePath}. Do not edit files.\n\n${landRes.output}`,
-            returns: Schema.Struct({ clean: Schema.Boolean, summary: Schema.String }),
-            timeout: "30 minutes",
-          });
-          if (baseCheck.value.clean) {
-            baseCheckedSha = shaMatch[1];
-            continue;
-          }
+      if (!merged && landRes.exitCode === 3 && attempt < 4 && landRes.baseCheckedHint && landRes.baseDiffRange) {
+        const baseProv = ctx.providers.find((p) => Boolean(p.ranks.junior)) ?? ctx.providers[0]!;
+        const baseCheck = yield* agent(`base-review-${attempt}`, {
+          project: ctx.project,
+          interactionMode: "plan",
+          model: toAgentModel({ instanceId: baseProv.instanceId, driver: baseProv.driver, model: baseProv.ranks.junior || baseProv.ranks.frontier, effort: "medium", rank: "junior" }),
+          title: `Base review PR #${ctx.prNumber} (attempt ${attempt})`,
+          brief: `Read ${join(SKILL_DIR, "base-review.md")} and check git diff ${landRes.baseDiffRange} in ${ctx.worktreePath}. Do not edit files.\n\n${landRes.output}`,
+          returns: Schema.Struct({ clean: Schema.Boolean, summary: Schema.String }),
+          timeout: "30 minutes",
+        });
+        if (baseCheck.value.clean) {
+          baseCheckedSha = landRes.baseCheckedHint;
+          continue;
         }
       }
       if (!merged) {
@@ -980,8 +985,8 @@ workflow(
       { returns: Schema.Struct({ url: Schema.String, strict: Schema.Boolean }) },
       Effect.sync(() => {
         const meta = readPrMeta(payload.worktreePath, payload.pr);
-        const basePol = readBasePolicyAt(payload.worktreePath, meta.baseRefOid);
-        return { url: meta.url, strict: payload.strict ?? (meta.strictFromBody || Boolean(basePol.reviewer)) };
+        const baseReviewer = readBaseReviewerAt(payload.worktreePath, meta.baseRefOid);
+        return { url: meta.url, strict: payload.strict ?? (meta.strictFromBody || Boolean(baseReviewer)) };
       }),
     );
     const strict = prInfo.strict;

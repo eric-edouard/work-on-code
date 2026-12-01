@@ -807,4 +807,37 @@ cat "${fakeReport}"
   expect(explicitStrict.exitCode).toBe(1);
   expect(readFileSync(posted, "utf8")).not.toContain("advisory ");
   unlinkSync(posted);
+
+  // 5. Failed land review on top of an advisory status blocks merge (never bypassed by advisory branch).
+  const failedLand = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `land rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:02:00Z",
+    id: 2,
+  };
+  expect(
+    mergeWith(fixedSha, {
+      REVIEWED: fixedSha,
+      FULL: reviewedSha,
+      STATUSES: JSON.stringify([[failedLand]]),
+      FULL_STATUSES: JSON.stringify([[advStatus]]),
+    }).exitCode,
+  ).toBe(2);
+
+  // 6. Editing .work-on-code.json itself or hitting GitHub's 300-file truncation with strict globs is strict.
+  expect(
+    mergeWith(fixedSha, {
+      COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: [{ filename: ".work-on-code.json" }] }),
+    }).exitCode,
+  ).toBe(2);
+  const manyFiles = Array.from({ length: 300 }, (_, i) => ({ filename: `src/f${i}.ts` }));
+  expect(
+    mergeWith(fixedSha, {
+      TREE: strictTree,
+      POLICY: strictPolicy,
+      COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: manyFiles }),
+    }).exitCode,
+  ).toBe(2);
 }, 30_000);

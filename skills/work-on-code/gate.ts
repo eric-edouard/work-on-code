@@ -301,9 +301,10 @@ export function prPolicyOf(dir: string, pr: Pr) {
     if (policy ? !names(policy.models) || !EFFORTS.includes(policy.effort) || (policy.publishers !== undefined && !names(policy.publishers))
       : config.design === undefined && config.strict === undefined) throw new Error("invalid .work-on-code.json reviewer policy");
   }
-  const docsOnly = Boolean(paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data, design)));
+  const truncated = (diff.files ?? []).length >= 300;
+  const docsOnly = Boolean(paths.length && !truncated && paths.every(path => isData(path, data, design)));
   const strictPaths = paths.filter(path => strictGlobs.some(g => g.match(path)));
-  const isStrict = Boolean(policy) || strictPaths.length > 0;
+  const isStrict = Boolean(policy) || paths.includes(POLICY_FILE) || strictPaths.length > 0 || (truncated && strictGlobs.length > 0);
   return { api, diff, policy, docsOnly, isStrict, strictPaths };
 }
 
@@ -354,25 +355,24 @@ export function verdictOf(dir: string, pr: Pr, local: boolean, proof = proofOf(d
   if (!proof) return { state: "success", why: "docs and data only" };
   const { reviewed, verdict, policy, isStrict, full } = proof;
   if (isRetargeted(proof, pr)) return { state: "pending", why: "the PR was retargeted; run review.ts again" };
-  if (full.kind === "advisory") {
-    if (isStrict) return { state: "failure", why: "strict PR requires a blocking review (--strict), not advisory" };
-    const behind = run(dir, ["gh", "api", `repos/${repoOf(pr)}/compare/${pr.baseRefOid}...${pr.headRefOid}`, "-q", ".behind_by"]);
-    if (behind !== "0") return { state: "pending", why: `cannot confirm the head is up to date with ${pr.baseRefName}; run land.ts` };
-    return { state: "success", why: `advisory (${verdict})` };
-  }
-  if (proof.state !== "success" || verdict === "rework needed") return { state: "failure", why: "the latest review did not pass" };
-  // The policy binds the full review and any confirm after it: a confirm judges fixes of any size (gate.md).
-  if (!meets(policy, full)) { // a confirm below the policy was already skipped by proofOf
-    return { state: "failure", why: "reviewer model or effort does not meet the base policy" };
-  }
-  // Against the base the head holds: a base that moved on since is the up-to-date check below, not a stale verdict.
-  const held = run(dir, ["git", "merge-base", pr.headRefOid, pr.baseRefOid]);
-  if (reviewed !== pr.headRefOid && !(local && held && carries(dir, reviewed, pr.headRefOid, held))) {
-    return { state: "pending", why: `the debt verdict is for ${reviewed}; run review.ts confirm on the new head` };
+  if (full.kind === "advisory" && isStrict) return { state: "failure", why: "strict PR requires a blocking review (--strict), not advisory" };
+  if (proof.state !== "success") return { state: "failure", why: "the latest review did not pass" };
+  const advisory = full.kind === "advisory" && proof.kind === "advisory";
+  if (!advisory) {
+    if (verdict === "rework needed") return { state: "failure", why: "the latest review did not pass" };
+    // The policy binds the full review and any confirm after it: a confirm judges fixes of any size (gate.md).
+    if (!meets(policy, full)) { // a confirm below the policy was already skipped by proofOf
+      return { state: "failure", why: "reviewer model or effort does not meet the base policy" };
+    }
+    // Against the base the head holds: a base that moved on since is the up-to-date check below, not a stale verdict.
+    const held = run(dir, ["git", "merge-base", pr.headRefOid, pr.baseRefOid]);
+    if (reviewed !== pr.headRefOid && !(local && held && carries(dir, reviewed, pr.headRefOid, held))) {
+      return { state: "pending", why: `the debt verdict is for ${reviewed}; run review.ts confirm on the new head` };
+    }
   }
   const behind = run(dir, ["gh", "api", `repos/${repoOf(pr)}/compare/${pr.baseRefOid}...${pr.headRefOid}`, "-q", ".behind_by"]);
   if (behind !== "0") return { state: "pending", why: `cannot confirm the head is up to date with ${pr.baseRefName}; run land.ts` };
-  return { state: "success", why: verdict };
+  return { state: "success", why: advisory ? `advisory (${verdict})` : verdict };
 }
 
 function checkMerge(dir: string, args: string[], repoFlag: string[]) {

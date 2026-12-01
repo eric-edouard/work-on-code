@@ -130,11 +130,11 @@ async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: s
   }
   if (!prior) return prior;
   const retargeted = isRetargeted(prior, pr);
-  if (!retargeted && prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
-    throw new Error(`only ${pr.baseRefName} came in since the review of ${prior.reviewed}: nothing to review: land.ts carries the verdict`);
-  }
   // Allow upgrading an advisory review to a strict blocking review when --strict or strict globs apply.
   const upgradingToStrict = !mode && (strictFlag || prior.isStrict) && prior.full.kind === "advisory";
+  if (!retargeted && !upgradingToStrict && prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
+    throw new Error(`only ${pr.baseRefName} came in since the review of ${prior.reviewed}: nothing to review: land.ts carries the verdict`);
+  }
   if (mode || upgradingToStrict || process.env.REVIEW_FULL_AGAIN || retargeted || !meets(prior.policy, prior.full) ||
       !(await Bun.file(join(reports, `${prior.full.reviewed}.md`)).exists())) return prior;
   throw new Error(`a full review already ran on ${prior.full.reviewed}: run review.ts <checkout> <pr> confirm … on the fixes (two at most), then bring what is still Blocking to the user. A new full review only when the user asks, a confirm said Reshaped: yes, or a land review said Base: touches or failed: rerun with REVIEW_FULL_AGAIN=<which one>`);
