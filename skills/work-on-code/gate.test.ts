@@ -483,8 +483,23 @@ const hook = Bun.spawnSync(["sh", "-c", stop.command], { env: { ...process.env, 
 if (hook.exitCode !== 0) process.exit(2);
 console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", modelUsage: { "claude-opus-5-5": {} } }));
 `, { mode: 0o755 });
-  const review = (pushed = head, cli = "codex", model = "gpt-review") => Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "7", "--strict", cli, model], {
-    cwd: root, env: fakeGh({ PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: pushed }), POSTED: posted }),
+  const agySeen = join(root, "agy-seen");
+  writeFileSync(join(bin, "agy"), `#!/usr/bin/env bun
+import { readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const model = args[args.indexOf("--model") + 1];
+const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+const stdin = JSON.parse((await Bun.stdin.text()).trim());
+if (process.env.LEAKED_SECRET) process.exit(9);
+if (!args.includes("--sandbox") || !args.includes("--disable-slash-commands")) process.exit(3);
+if (settings.allowNonWorkspaceAccess !== false || !settings.permissions?.deny?.includes("write_file(*)") || !settings.permissions?.deny?.includes("command(*)") || !settings.permissions?.deny?.includes("download_url(*)")) process.exit(4);
+if (stdin.event !== "user" || typeof stdin.message?.content !== "string") process.exit(5);
+writeFileSync(${JSON.stringify(agySeen)}, JSON.stringify({ args, hasPrompt: stdin.message.content.includes("Pinned diff") }));
+console.log(JSON.stringify({ event: "init", init: { model: model === "downgraded" ? "gemini-4-neon-medium" : model } }));
+console.log(JSON.stringify({ event: "result", result: { status: model === "fail-high" ? "ERROR" : "SUCCESS", error: "boom", response: readFileSync(${JSON.stringify(report)}, "utf8") } }));
+`, { mode: 0o755 });
+  const review = (pushed = head, cli = "codex", model = "gpt-review", extraArgs: string[] = [], extraEnv: Record<string, string> = {}) => Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "7", "--strict", cli, model, ...extraArgs], {
+    cwd: root, env: fakeGh({ PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: pushed }), POSTED: posted, ...extraEnv }),
   });
   writeFileSync(report, "Plan: matched\nVerdict: debt reduced\nNet lines: +1 / −2\n");
   expect(review().exitCode).toBe(0);
@@ -497,6 +512,18 @@ console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", 
   expect(readFileSync(args, "utf8")).toContain("read-only");
   expect(review(head, "claude", "opus").exitCode).toBe(0);
   expect(readFileSync(posted, "utf8")).toContain(`no debt added | claude-opus-5-5 medium | main@${base}`);
+  expect(review(head, "agy", "gemini-4-neon", ["high"], { LEAKED_SECRET: "secret" }).exitCode).toBe(0);
+  expect(JSON.parse(readFileSync(agySeen, "utf8")).hasPrompt).toBe(true);
+  expect(readFileSync(posted, "utf8")).toContain(`debt reduced | gemini-4-neon high | main@${base}`);
+  expect(review(head, "agy", "gemini-4-neon-medium", [], { LEAKED_SECRET: "secret" }).exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`debt reduced | gemini-4-neon medium | main@${base}`);
+  expect(review(head, "agy", "downgraded", ["high"], { LEAKED_SECRET: "secret" }).exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`debt reduced | gemini-4-neon medium | main@${base}`);
+  unlinkSync(posted);
+  expect(review(head, "agy", "gemini-4-neon", []).exitCode).not.toBe(0); // missing effort
+  expect(review(head, "agy", "gemini-4-neon-medium", ["high"]).exitCode).not.toBe(0); // conflicting effort
+  expect(review(head, "agy", "fail-high", []).exitCode).not.toBe(0); // ERROR status
+  expect(existsSync(posted)).toBe(false);
   writeFileSync(report, "Verdict: rework needed\n");
   review();
   expect(readFileSync(posted, "utf8")).toContain("state=failure");

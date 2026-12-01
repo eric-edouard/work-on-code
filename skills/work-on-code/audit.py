@@ -11,6 +11,7 @@ DAYS = float(sys.argv[1]) if len(sys.argv) > 1 else 8
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 CUT = time.time() - DAYS * 86400
 CATS = [("review.ts", r"review\.ts\b"), ("land.ts / lock", r"land(\.ts|-lock\.sh)"), ("codex exec", r"\bcodex\s+exec\b"),
+        ("agy", r"(?:^|[;&|]\s*)agy\b"),
         ("git push (pre-push check)", r"\bgit\s+push\b"), ("check", r"check\.sh|bun run check"),
         ("tests", r"bun test|vitest|jest|pytest"), ("wait loop", r"\bsleep\s+\d|until\b.*;\s*do"),
         ("git merge base", r"git\s+(merge|pull)\b.*\b(origin/)?(main|master)\b"),

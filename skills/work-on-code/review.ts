@@ -11,16 +11,73 @@ import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, mergedTree, meets,
 /** Confirm rounds after a strict full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
 
+const AGY_EFFORT_SUFFIX = new RegExp(`^(.+)-(${EFFORTS.join("|")})$`);
+const AGY_READONLY_SETTINGS = JSON.stringify({
+  allowNonWorkspaceAccess: false,
+  permissions: {
+    deny: ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
+  },
+});
+
+function agyEnv() {
+  const env: Record<string, string> = { TERM: "dumb" };
+  for (const key of ["HOME", "PATH", "USER", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"]) {
+    if (process.env[key]) env[key] = process.env[key]!;
+  }
+  return env;
+}
+
+function parseAgyModel(model: string, effort?: string) {
+  const match = AGY_EFFORT_SUFFIX.exec(model);
+  if (match && effort && effort !== match[2]) {
+    throw new Error(`agy model ${model} conflicts with effort ${effort}`);
+  }
+  const resolvedEffort = effort ?? match?.[2];
+  if (!resolvedEffort) {
+    throw new Error("agy review needs an explicit effort (or a model slug ending in -low, -medium, -high, -xhigh, or -max)");
+  }
+  return { effort: resolvedEffort, model: match ? match[1]! : model };
+}
+
+function parseAgyOutput(output: string, requestedEffort?: string) {
+  let initModel: string | undefined;
+  let result: { error?: string; response?: string; status?: string } | undefined;
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let parsed: { event?: string; init?: { model?: string }; result?: typeof result };
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed.event === "init" && typeof parsed.init?.model === "string") {
+      initModel = parsed.init.model;
+    } else if (parsed.event === "result" && parsed.result) {
+      result = parsed.result;
+    }
+  }
+  if (!result || result.status !== "SUCCESS" || typeof result.response !== "string") {
+    throw new Error(`agy review did not succeed: ${result?.error || result?.status || "missing result event"}`);
+  }
+  const match = initModel ? AGY_EFFORT_SUFFIX.exec(initModel) : null;
+  return {
+    report: result.response,
+    usedEffort: match?.[2] ?? requestedEffort,
+    usedModel: match ? match[1] : initModel,
+  };
+}
+
 async function review() {
   const args = process.argv.slice(2);
   const strictFlag = args[2] === "--strict";
   const mode = ["confirm", "land"].includes(args[2] ?? "") ? args[2] : undefined;
   const partial = mode !== undefined; // confirm or land: judges only what changed since a review
   const [checkout, number, cli, model, effort, ...extra] = (partial || strictFlag) ? [...args.slice(0, 2), ...args.slice(3)] : args;
-  if (!checkout || !/^\d+$/.test(number ?? "") || !["codex", "claude"].includes(cli ?? "") ||
+  if (!checkout || !/^\d+$/.test(number ?? "") || !["codex", "claude", "agy"].includes(cli ?? "") ||
       !model || !/^[\w][\w./:[\]-]*$/.test(model) || (effort !== undefined && !EFFORTS.includes(effort)) || extra.length) {
-    throw new Error("usage: bun review.ts <checkout> <pr> [--strict|confirm|land] <codex|claude> <model> [effort], started outside the checkout");
+    throw new Error("usage: bun review.ts <checkout> <pr> [--strict|confirm|land] <codex|claude|agy> <model> [effort], started outside the checkout");
   }
+  const policyTarget = cli === "agy" ? parseAgyModel(model, effort) : { effort, model };
   const dir = run(checkout, ["git", "rev-parse", "--show-toplevel"]);
   if (!dir) throw new Error("review needs a git checkout");
   // Bun reads bunfig.toml (preloads) from its working directory: a PR must not run code before this check.
@@ -47,8 +104,8 @@ async function review() {
   const prior = mode === "land" ? undefined : await refuseNeedless(dir, pr, mergeBase, reports, mode, strictFlag);
   const cfg = prPolicyOf(dir, pr);
   const isAdvisory = !partial && !strictFlag && !cfg.isStrict;
-  const prompt = mode === "land" ? await landPrompt(dir, pr, model!, effort)
-    : partial ? await confirmPrompt(dir, pr, mergeBase, reports, model!, effort, prior) : await fullPrompt(dir, pr, mergeBase, !isAdvisory, cfg.strictPaths);
+  const prompt = mode === "land" ? await landPrompt(dir, pr, policyTarget.model, policyTarget.effort)
+    : partial ? await confirmPrompt(dir, pr, mergeBase, reports, policyTarget.model, policyTarget.effort, prior) : await fullPrompt(dir, pr, mergeBase, !isAdvisory, cfg.strictPaths);
   const temp = mkdtempSync(join(tmpdir(), "debt-review-"));
   try {
     const effortFile = join(temp, "effort");
@@ -58,11 +115,17 @@ async function review() {
       ? ["claude", "-p", "--model", model, ...(effort ? ["--effort", effort] : []), "--permission-mode", "plan",
          "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob", "--output-format", "json",
          "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [stop] }] } })]
+      : cli === "agy"
+      ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands",
+         "--model", model, ...(effort ? ["--effort", effort] : []), "--settings", AGY_READONLY_SETTINGS]
       : ["codex", "exec", "--model", model, "-s", "read-only", "--ephemeral", "--color", "never",
          ...CODEX_ENV_FLAGS.flatMap(([key, values]) => ["-c", `${key}=${values[0]}`]), "-c", "mcp_servers={}",
          ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), "-"];
-    const proc = Bun.spawnSync(cmd, { cwd: dir, stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, REVIEW_EFFORT_FILE: effortFile }, maxBuffer: 64 * 1024 * 1024 });
+    const stdin = cli === "agy"
+      ? Buffer.from(`${JSON.stringify({ event: "user", message: { content: prompt } })}\n`)
+      : Buffer.from(prompt);
+    const proc = Bun.spawnSync(cmd, { cwd: dir, stdin, stdout: "pipe", stderr: "pipe",
+      env: cli === "agy" ? agyEnv() : { ...process.env, REVIEW_EFFORT_FILE: effortFile }, maxBuffer: 64 * 1024 * 1024 });
     if (proc.exitCode !== 0) throw new Error(`${cli} review failed (exit ${proc.exitCode}): ${proc.stderr.toString().trim().slice(-500)}`);
     let report = proc.stdout.toString();
     let usedModel: string | undefined;
@@ -74,6 +137,8 @@ async function review() {
       [usedModel] = models;
       usedEffort = (await Bun.file(effortFile).text()).trim();
       report = result.result;
+    } else if (cli === "agy") {
+      ({ report, usedEffort, usedModel } = parseAgyOutput(report, effort));
     } else {
       // Read only the startup settings, before any tool or model output.
       const header = proc.stderr.toString().split(/^user\r?$/m, 1)[0]!;
