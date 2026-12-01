@@ -5,7 +5,7 @@
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
+import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
 
 /** Confirm rounds after a full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
@@ -112,7 +112,8 @@ async function review() {
   }
 }
 
-/** Refuses a review that would judge nothing new: only the base came in, or a second full review nobody asked for.
+/** Refuses a review that would judge nothing new: only the base came in (a retargeted PR excepted: the gate wants it
+ * reviewed on its new base), or a second full review nobody asked for.
  * Returns the proof it read (undefined when there is none yet: the PR's first full review, or a confirm that will say why). */
 async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: string, mode?: string) {
   let prior;
@@ -122,11 +123,12 @@ async function refuseNeedless(dir: string, pr: Pr, mergeBase: string, reports: s
     return;
   }
   if (!prior) return prior;
-  if (prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
+  const retargeted = isRetargeted(prior, pr);
+  if (!retargeted && prior.reviewed !== pr.headRefOid && carries(dir, prior.reviewed, pr.headRefOid, mergeBase)) {
     throw new Error(`only ${pr.baseRefName} came in since the review of ${prior.reviewed}: nothing to review: land.ts carries the verdict`);
   }
   // A full review below the policy, or whose report is not on this machine (a confirm needs it), may be redone.
-  if (mode || process.env.REVIEW_FULL_AGAIN || prior.full.baseRef !== pr.baseRefName || !meets(prior.policy, prior.full) ||
+  if (mode || process.env.REVIEW_FULL_AGAIN || retargeted || !meets(prior.policy, prior.full) ||
       !(await Bun.file(join(reports, `${prior.full.reviewed}.md`)).exists())) return prior;
   throw new Error(`a full review already ran on ${prior.full.reviewed}: run review.ts <checkout> <pr> confirm … on the fixes (two at most), then bring what is still Blocking to the user. A new full review only when the user asks, a confirm said Reshaped: yes, or a land review said Base: touches or failed: rerun with REVIEW_FULL_AGAIN=<which one>`);
 }

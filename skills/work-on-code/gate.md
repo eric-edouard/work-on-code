@@ -81,7 +81,7 @@ review's report, which a full run keeps in `<git common dir>/work-on-code/<sha>.
 `confirm <verdict> | …`, and the gate pairs it with the nearest full status behind it: the policy's model and effort
 bind that full review and the confirm alike (a confirm judges fixes of any size), both must name the PR's base, and
 `land.ts`'s base round starts from the full review's base (a land review's, after one). At most two confirms follow a full review (three
-rounds per PR; a new full review restarts them); `review.ts` refuses a third, a second full without `REVIEW_FULL_AGAIN`, and any review when only the base came in. A confirm below the policy
+rounds per PR; a new full review restarts them); `review.ts` refuses a third, a second full without `REVIEW_FULL_AGAIN`, and any review when only the base came in, unless the PR was retargeted (the gate wants a full review on the new base). A confirm below the policy
 is skipped: it proves nothing and uses no round, and `review.ts` refuses to run one. That limit and the saved report are checked by `review.ts` alone, like everything else the publisher posts.
 `review.ts … land` reviews a base merge resolved by hand (head against git's own merge of its two parents, plus
 the base changes under the PR's files); its `land <verdict>` status pairs with the full review like a confirm, uses

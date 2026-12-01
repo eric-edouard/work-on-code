@@ -336,11 +336,16 @@ export function proofOf(dir: string, pr: Pr) {
   throw new Error(`${pr.url} has no trusted full debt-verdict status${nearestConfirm ? " behind its confirm" : ""}. Run review.ts on its pushed head.`);
 }
 
+/** The PR's base changed since its review or its full review: it needs a full review on the new base (review.ts runs it). */
+export function isRetargeted(proof: { baseRef: string; full: { baseRef: string } }, pr: Pr) {
+  return proof.baseRef !== pr.baseRefName || proof.full.baseRef !== pr.baseRefName;
+}
+
 export function verdictOf(dir: string, pr: Pr, local: boolean, proof = proofOf(dir, pr)) {
   if (!proof) return { state: "success", why: "docs and data only" };
   const { reviewed, verdict, policy, full } = proof;
   if (proof.state !== "success" || verdict === "rework needed") return { state: "failure", why: "the latest review did not pass" };
-  if (proof.baseRef !== pr.baseRefName || full.baseRef !== pr.baseRefName) return { state: "pending", why: "the PR was retargeted; run review.ts again" };
+  if (isRetargeted(proof, pr)) return { state: "pending", why: "the PR was retargeted; run review.ts again" };
   // The policy binds the full review and any confirm after it: a confirm judges fixes of any size (gate.md).
   if (!meets(policy, full)) { // a confirm below the policy was already skipped by proofOf
     return { state: "failure", why: "reviewer model or effort does not meet the base policy" };
