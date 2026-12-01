@@ -10,7 +10,7 @@ const USAGE = 'usage: bun log.ts --pr <url> --verdict "debt reduced|debt added" 
 export function detectApp(env: Record<string, string | undefined> = process.env): string {
   if (env.GOLDEN_RULE_APP) return env.GOLDEN_RULE_APP;
   if (env.WOC_APP) return env.WOC_APP;
-  if (env.T3_WORKFLOW_RUN_ID || env.T3_THREAD_ID || env.T3CODE_HOME) return "t3";
+  if (env.T3_WORKFLOW_RUN_ID || env.T3_THREAD_ID) return "t3";
   if (env.ANTIGRAVITY_AGENT || env.ANTIGRAVITY_CONVERSATION_ID || env.AGY_SESSION_ID) return "antigravity";
   if (env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT || env.CLAUDE_PROJECT_DIR) return "claude-code";
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_CI) return "codex";
@@ -56,7 +56,7 @@ if (import.meta.main) {
       entry[key] = val;
     }
   }
-  if (!entry.pr && !entry.verdict) {
+  if (!entry.pr || !entry.verdict) {
     console.error(`missing --pr or --verdict\n${USAGE}`);
     process.exit(1);
   }

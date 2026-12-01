@@ -8,7 +8,7 @@ test("detectApp identifies host apps without false positives", () => {
   expect(detectApp({ GOLDEN_RULE_APP: "custom" })).toBe("custom");
   expect(detectApp({ WOC_APP: "legacy" })).toBe("legacy");
   expect(detectApp({ T3_WORKFLOW_RUN_ID: "run-1" })).toBe("t3");
-  expect(detectApp({ ANTIGRAVITY_AGENT: "1", CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" })).toBe("antigravity");
+  expect(detectApp({ ANTIGRAVITY_AGENT: "1", T3CODE_HOME: "/tmp/t3", CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" })).toBe("antigravity");
   expect(detectApp({ CLAUDECODE: "1" })).toBe("claude-code");
   expect(detectApp({ CODEX_THREAD_ID: "th-1" })).toBe("codex");
   expect(detectApp({ OPENCODE: "1" })).toBe("opencode");
@@ -48,5 +48,6 @@ test("log.ts refuses --help, empty args, shifted flags, and invalid --seconds wi
   expect(run([]).exitCode).not.toBe(0);
   expect(run(["--flag-without-val", "--pr", "https://github.com/o/r/pull/1"]).exitCode).not.toBe(0);
   expect(run(["--pr", "https://github.com/o/r/pull/1", "--seconds", "notanumber"]).exitCode).not.toBe(0);
+  expect(run(["--pr", "https://github.com/o/r/pull/1"]).exitCode).not.toBe(0);
   expect(existsSync(join(home, ".agents", "work-on-code-runs.jsonl"))).toBe(false);
 });
