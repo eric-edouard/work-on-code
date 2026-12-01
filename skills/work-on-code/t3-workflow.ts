@@ -164,8 +164,9 @@ function readCodexLiveSlugs(): string[] {
 }
 
 function rankModels(slugs: string[], ratesDoc: Record<string, Record<string, unknown>>, trustOrder = false): Record<Rank, string> {
-  const filtered = slugs.filter((s) => !/-(high|medium|low|minimal|none)$/i.test(s) && !/haiku/i.test(s));
-  const pool = filtered.length > 0 ? filtered : slugs;
+  const nonOrchestrator = slugs.filter((s) => !/haiku|orchestrator/i.test(s));
+  const filtered = nonOrchestrator.filter((s) => !/-(xhigh|max|high|medium|low|minimal|none|ultra)$/i.test(s));
+  const pool = filtered.length > 0 ? filtered : nonOrchestrator.length > 0 ? nonOrchestrator : slugs;
   if (pool.length === 0) return { frontier: "", senior: "", junior: "", intern: "" };
 
   const costOf = (slug: string): number | null => {
@@ -269,7 +270,8 @@ function pickCrossProviderReviewer(
   const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank; effort?: string }> | null;
   const userPick = picks?.[rank];
   const targetRank: Rank = userPick?.cli === cli && userPick.as && (strict || userPick.as !== "frontier") ? userPick.as : rank;
-  const model = chosen.ranks[targetRank] || chosen.ranks.senior || chosen.ranks.frontier;
+  const rawModel = chosen.ranks[targetRank] || chosen.ranks.senior || chosen.ranks.frontier;
+  const model = cli === "agy" ? rawModel.replace(/-(xhigh|max|high|medium|low|minimal|none|ultra)$/i, "") : rawModel;
   const effort = strict ? maxEffort(defaultEffort, userPick?.cli === cli && userPick.effort ? userPick.effort : defaultEffort) : defaultEffort;
   return { instanceId: chosen.instanceId, cli, model, effort };
 }

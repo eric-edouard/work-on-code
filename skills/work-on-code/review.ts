@@ -11,11 +11,11 @@ import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, mergedTree, meets,
 /** Confirm rounds after a strict full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
 
-const AGY_EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
+const AGY_EFFORT_SUFFIX = new RegExp(`^(.+)-(${EFFORTS.join("|")})$`);
 const AGY_READONLY_SETTINGS = JSON.stringify({
   allowNonWorkspaceAccess: false,
   permissions: {
-    deny: ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"],
+    deny: ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"],
   },
 });
 
@@ -62,7 +62,7 @@ function parseAgyOutput(output: string, requestedEffort?: string) {
   const match = initModel ? AGY_EFFORT_SUFFIX.exec(initModel) : null;
   return {
     report: result.response,
-    usedEffort: requestedEffort ?? match?.[2],
+    usedEffort: match?.[2] ?? requestedEffort,
     usedModel: match ? match[1] : initModel,
   };
 }
