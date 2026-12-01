@@ -5,11 +5,12 @@
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CODEX_ENV_FLAGS, SMALL_FIX_MODEL, carries, EFFORTS, gh, isData, isRetargeted, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
+import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isData, isRetargeted, mergedTree, meets, type Pr, proofOf, repoOf, reportVerdict, run } from "./gate";
 
 /** Confirm rounds after a full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
 const DEFAULT_SMALL_FIX_MAX_LINES = 40;
+const SMALL_FIX_MODEL = "small-fix";
 
 async function review() {
   const args = process.argv.slice(2);
@@ -47,7 +48,7 @@ async function review() {
   const reports = join(resolve(dir, run(dir, ["git", "rev-parse", "--git-common-dir"]) ?? ".git"), "work-on-code");
   const prior = mode === "land" ? undefined : await refuseNeedless(dir, pr, mergeBase, reports, mode);
   if (smallFix) {
-    const summary = await verifySmallFix(dir, pr, mergeBase, prior);
+    const summary = await verifySmallFix(dir, pr, mergeBase, reports, prior);
     console.log(summary);
     checkHead();
     const after = view();
@@ -134,29 +135,38 @@ function logRun(prUrl: string, kind: string, provider: string, model: string, ef
   } catch {} // best effort: the verdict is already posted and kept
 }
 
-/** Deterministic zero-LLM confirm for a small, tested fix after a policy-compliant full review. */
-async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, prior?: ReturnType<typeof proofOf>) {
+/** Deterministic zero-LLM confirm for a small, tested fix when no explicit repo reviewer policy requires a model confirm. */
+async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: string, prior?: ReturnType<typeof proofOf>) {
   const proof = prior ?? proofOf(dir, pr);
   if (!proof) throw new Error("a docs-and-data PR needs no review");
   if (isRetargeted(proof, pr)) throw new Error("the PR was retargeted; run a full review");
-  if (!meets(proof.policy, proof.full)) {
-    throw new Error(`the full review does not meet the repo's reviewer policy (${proof.policy!.models.join(" or ")} at ${proof.policy!.effort}+)`);
+  if (proof.policy) {
+    throw new Error(`the repo's reviewer policy requires ${proof.policy.models.join(" or ")} at ${proof.policy.effort}+: run review.ts confirm`);
   }
   if (proof.confirms >= MAX_CONFIRMS) {
     throw new Error(`${MAX_CONFIRMS} confirm rounds already ran after the full review: the loop stops; escalate to the user instead of reopening the PR`);
   }
   const fullSha = proof.full.reviewed;
+  const fullReportFile = Bun.file(join(reports, `${fullSha}.md`));
+  const fullReport = (await fullReportFile.exists()) ? await fullReportFile.text() : "";
   const from = mergedTree(dir, fullSha, mergeBase);
   if (!from) throw new Error(`cannot read ${fullSha}; fetch it first`);
   const nameStatus = run(dir, ["git", "diff", "--name-status", "--no-renames", from, pr.headRefOid]);
   const numstat = run(dir, ["git", "diff", "--numstat", "--no-renames", from, pr.headRefOid]);
   if (nameStatus === null || numstat === null) throw new Error(`cannot read the fixes since ${fullSha}`);
   if (nameStatus === "") throw new Error(`no fixes since ${fullSha}`);
-  const addedCode = nameStatus.split("\n").filter(Boolean)
-    .map(l => l.split("\t"))
-    .filter(([st, path]) => st === "A" && path && !isData(path))
-    .map(([, path]) => path!);
+  const changedCodeFiles: string[] = [];
+  const addedCode: string[] = [];
+  for (const line of nameStatus.split("\n").filter(Boolean)) {
+    const [st, path] = line.split("\t");
+    if (!path || isData(path)) continue;
+    changedCodeFiles.push(path);
+    if (st === "A") addedCode.push(path);
+  }
   if (addedCode.length) throw new Error(`small-fix refuses newly added code files (${addedCode.join(", ")}): run review.ts confirm`);
+  if (fullReport && changedCodeFiles.length > 0 && !changedCodeFiles.some((p) => fullReport.includes(p) || fullReport.includes(p.split("/").pop() ?? p))) {
+    throw new Error(`fix touches no file named in the full review report (${changedCodeFiles.join(", ")}): run review.ts confirm`);
+  }
   const maxLines = Math.max(1, Number(process.env.SMALL_FIX_MAX_LINES ?? DEFAULT_SMALL_FIX_MAX_LINES) || DEFAULT_SMALL_FIX_MAX_LINES);
   let changedLines = 0;
   for (const line of numstat.split("\n").filter(Boolean)) {

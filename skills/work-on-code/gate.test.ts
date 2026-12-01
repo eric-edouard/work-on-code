@@ -713,16 +713,19 @@ test("a branch merges its base only on a conflict; the default branch pulls free
   expect(gate(feat, "git merge origin/main")).toBe(0); // a real conflict
 });
 
-test("review.ts small-fix skips the LLM confirm on a small tested fix, and gate accepts it under a policy", () => {
+test("review.ts small-fix skips the LLM confirm on a small tested fix, and respects explicit repo policies", () => {
   const c = (cwd: string, cmd: string) => sh(cwd, `git -c user.name=t -c user.email=t@t ${cmd}`);
   sh(root, "git clone -q origin.git sf-repo");
   const dir = join(root, "sf-repo");
   const sha = (ref: string) => Bun.spawnSync(["git", "rev-parse", ref], { cwd: dir }).stdout.toString().trim();
   const base = sha("HEAD");
-  sh(dir, "git checkout -q -b pr && echo 'export const a = 1;' > app.ts && git add app.ts");
+  sh(dir, "git checkout -q -b pr && echo 'export const a = 1;' > app.ts && echo 'export const x = 1;' > other.ts && git add app.ts other.ts");
   c(dir, "commit -q -m feat");
   const fullSha = sha("HEAD");
   const posted = join(root, "sf-posted");
+  const reportsDir = join(dir, ".git", "work-on-code");
+  sh(dir, `mkdir -p "${reportsDir}"`);
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix app.ts:1\nVerdict: rework needed\n");
   const policy = JSON.stringify({ reviewer: { models: ["gpt-review"], effort: "medium" } });
   const policyTree = JSON.stringify({ truncated: false, tree: [{ path: ".work-on-code.json", mode: "100644" }] });
   const failedFull = {
@@ -741,9 +744,7 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and gate 
         POSTED: posted,
         REVIEWED: fullSha,
         STATUSES: JSON.stringify([[fullStatus]]),
-        TREE: policyTree,
-        POLICY: policy,
-        COMPARE: JSON.stringify({ commits: chain(head, fullSha), files: [{ filename: "app.ts" }] }),
+        COMPARE: JSON.stringify({ commits: chain(head, fullSha), files: [{ filename: "app.ts" }, { filename: "other.ts" }] }),
         ...extra,
       }),
     });
@@ -762,7 +763,7 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and gate 
   expect(readFileSync(posted, "utf8")).toContain(`confirm no debt added | small-fix none | main@${base}`);
   unlinkSync(posted);
 
-  // Gate accepts the small-fix confirm when the full review behind it meets the repo policy.
+  // Gate accepts the small-fix confirm in a repo with no explicit reviewer policy.
   const sfStatus = {
     context: "debt-verdict",
     creator: { login: "reviewer" },
@@ -777,8 +778,6 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and gate 
     FULL: fullSha,
     STATUSES: JSON.stringify([[sfStatus]]),
     FULL_STATUSES: JSON.stringify([[{ ...failedFull, state: "failure" }]]),
-    TREE: policyTree,
-    POLICY: policy,
     COMPARE: JSON.stringify({ commits: chain(fixed, fullSha), files: [{ filename: "app.ts" }], behind_by: 0 }),
   });
   expect(
@@ -788,16 +787,24 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and gate 
     }).exitCode,
   ).toBe(0);
 
-  // Refuses a small-fix whose full review fell below policy.
-  const weakFull = { ...failedFull, description: `rework needed | gpt-other low | main@${base}` };
-  expect(runSf(fixed, {}, weakFull).stderr.toString()).toContain("reviewer policy");
+  // Refuses small-fix when the repo enforces an explicit reviewer policy.
+  expect(runSf(fixed, { TREE: policyTree, POLICY: policy }).stderr.toString()).toContain("reviewer policy");
+
+  // Refuses an unrelated edit touching no file cited in the full review report.
+  sh(dir, `git reset -q --hard ${fullSha}`);
+  sh(dir, "echo 'export const x = 2;' > other.ts && git add other.ts");
+  c(dir, "commit -q -m unrelated");
+  const unrelated = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(runSf(unrelated).stderr.toString()).toContain("no file named in the full review report");
 
   // Refuses a newly added code file.
+  sh(dir, `git reset -q --hard ${fullSha}`);
   sh(dir, "echo 'export const b = 1;' > extra.ts && git add extra.ts");
   c(dir, "commit -q -m add-file");
   const withNew = sha("HEAD");
   writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
-  expect(runSf(withNew, { COMPARE: JSON.stringify({ commits: chain(withNew, fixed, fullSha), files: [{ filename: "app.ts" }, { filename: "extra.ts" }] }) }).stderr.toString()).toContain("newly added code files");
+  expect(runSf(withNew, { COMPARE: JSON.stringify({ commits: chain(withNew, fullSha), files: [{ filename: "app.ts" }, { filename: "extra.ts" }] }) }).stderr.toString()).toContain("newly added code files");
 
   // Refuses a fix exceeding the line limit.
   sh(dir, `git reset -q --hard ${fullSha}`);
