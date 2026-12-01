@@ -7,11 +7,13 @@
 // run again with LAND_BASE_CHECKED=<the sha it printed> (a later base change asks again). LAND_METHOD: merge (default),
 // squash or rebase.
 import { join } from "node:path";
-import { gh, PR_FIELDS, type Pr, proofOf, run, verdictOf } from "./gate";
+import { gh, logRun, PR_FIELDS, type Pr, proofOf, run, verdictOf } from "./gate";
 
 const [pr, ...areas] = process.argv.slice(2);
 const dir = process.env.LAND_DIR || process.cwd();
-function fail(why: string, code = 1): never {
+let prUrl = pr ?? "";
+function fail(why: string, code = 1, outcome: "failed" | "conflict" | "base_changed" = "failed"): never {
+  logRun({ event: "land", pr: prUrl, outcome, why, seconds: Math.round(performance.now() / 1000) });
   console.error(`land: ${why}`);
   process.exit(code);
 }
@@ -30,6 +32,7 @@ if (!/^\d+$/.test(pr ?? "")) {
   fail("usage: bun land.ts <pr number> [area...]", 2);
 }
 const before = view();
+prUrl = before.url;
 if (run(dir, ["git", "branch", "--show-current"]) !== before.headRefName) {
   fail(`this checkout is not on PR ${pr}'s branch (${before.headRefName})`);
 }
@@ -50,7 +53,7 @@ process.on("uncaughtException", (e) => fail(String(e)));
 const base = before.baseRefName;
 if (!(shown(["git", "fetch", "-q", "origin", base]) && shown(["git", "merge", "-q", "--no-edit", `origin/${base}`]))) {
   run(dir, ["git", "merge", "--abort"]);
-  fail(`conflict with ${base}: merge it by hand, commit and push, then review.ts <checkout> ${pr} land <cli> <model> <effort> (a full review only when it says Base: touches), then land.ts again`);
+  fail(`conflict with ${base}: merge it by hand, commit and push, then review.ts <checkout> ${pr} land <cli> <model> <effort> (a full review only when it says Base: touches), then land.ts again`, 1, "conflict");
 }
 const head = run(dir, ["git", "rev-parse", "HEAD"]) as string;
 if (!shown(["git", "push", "-q", "origin", "HEAD"])) {
@@ -73,8 +76,9 @@ if (reviewedBase && reviewedBase !== pushed.baseRefOid && process.env.LAND_BASE_
   if (!files) fail("cannot list the PR files for the base round");
   const moved = run(dir, ["git", "diff", "--name-only", range, "--", ...files]);
   if (moved === null) fail(`cannot read the base diff ${range}`);
-  if (moved) fail(`${base} changed PR ${pr}'s files: base round on git diff ${range} -- <the PR's files>; then LAND_BASE_CHECKED=${pushed.baseRefOid}\n${moved}`, 3);
+  if (moved) fail(`${base} changed PR ${pr}'s files: base round on git diff ${range} -- <the PR's files>; then LAND_BASE_CHECKED=${pushed.baseRefOid}\n${moved}`, 3, "base_changed");
 }
 if (!shown(["gh", "pr", "merge", pr as string, `--${process.env.LAND_METHOD ?? "merge"}`, "--match-head-commit", head])) {
   fail("gh pr merge failed");
 }
+logRun({ event: "land", pr: pushed.url, outcome: "merged", seconds: Math.round(performance.now() / 1000) });

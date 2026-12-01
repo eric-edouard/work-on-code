@@ -28,43 +28,50 @@ catches real bugs without trapping ordinary work in multi-round confirm loops.
 | | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `strict`/`reviewer` policy) |
 |---|---|---|
 | **Plan** | 1-line `## Debt plan` (shape + deletes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh `plan-review.md` check |
-| **Build** | Visible T3 worktree thread (junior/fast rank, signed with `Agent-Model` trailer) | Visible T3 worktree thread (frontier rank, signed with `Agent-Model` trailer) |
+| **Build** | One warm thread (read → plan → build → fix, signed with `Agent-Model` trailer) | One warm thread (plan → fresh `plan-review` → build → fix, signed with `Agent-Model` trailer) |
 | **Tests** | Fast tests on core logic; check UI/scripts by running them | Full regression coverage on every strict path |
 | **Review** | **1 single cross-provider advisory pass** (`review.ts`, `medium` effort). Fix the real bugs, run tests, **no confirm loop.** | **Hard-blocking cross-provider verdict** (`review.ts --strict`, `high` effort) + bounded confirm (max 2). **Only findings touching strict blast-radius domains may block**; anything else in the PR is `Later`. |
 | **Merge gate** | Passing deterministic checks + 1 posted advisory review | Passing deterministic checks + passing strict `debt-verdict` on head |
 
-## Models: zero hardcoded slugs, live usage & cross-provider review
+## Models: zero hardcoded slugs, live quota & cross-provider review
 
-- **Never hardcode a model slug anywhere.** Discover live models from the active provider (T3 `model-manifest.json` +
-  `usage-model-rates.json`, `codex debug models`, `claude --help`, or `agy models`) and map them to four ranks:
-  **frontier** › **senior** › **junior** › **intern** (skipping Haiku, orchestrator, and vision/computer-use models).
-- **Per-user picks** live in `~/.agents/work-on-code.json` (by rank, never model slug; optional `pi` picks are the only
-  place a model id is named). Keep raw CLI safety flags when invoking outside T3: `codex exec` needs
-  `-c allow_login_shell=false -c 'shell_environment_policy.inherit="core"' </dev/null` and `-s read-only|workspace-write`
-  (or `danger-full-access` when `codexBuildSandbox` sets it); `pi` runs under `env -i`; `agy` reviews run under `env -i`
-  with `--sandbox --disable-slash-commands` and read-only deny permissions.
-- **Cross-provider review:** always run `review.ts` on a **different provider** than the builder when two review-capable
-  providers (`claude`, `codex`, `agy`) are available. Never burn heavily loaded `codex` frontier (`astra`) by default — use
-  `medium` effort on a fresh cross-provider `senior`/`junior` model (reserve `high` strictly for Strict PRs).
-- **Initial session prompt (3 plain-English propositions):** before planning or delegating, check configured CLIs are
-  ready (`command -v`, `codex login status`, `pi --list-models`), read live 24h/7d subscription usage (from
-  `~/.t3/userdata/settings.json` and `usage-scan-cache-v17.json` on Mac), and ask **one clear question with 3
-  usage-aware propositions** (plus any configured optional pick):
+- **Never hardcode a model slug anywhere.** Discover live models from the active provider (`codex debug models`, `agy models`
+  for non-orchestrator `gemini-*` base slugs, `claude --help`, or T3 `model-manifest.json` + `usage-model-rates.json`) and
+  map them to four ranks: **frontier** › **senior** › **junior** › **intern** (skipping Haiku, orchestrator, and
+  vision/computer-use models).
+- **Always ask — zero saved picks config.** Never save or reuse a config JSON of past model picks. Before planning or
+  delegating, check configured CLIs (`command -v`, `codex login status`), read **real live quota %** (`usageLimitSources` in
+  `~/.t3/userdata/settings.json` / `agy --print /usage --output-format json`, latest `~/.codex/sessions/.../*.jsonl`
+  `rate_limits`, and each Claude instance's `homePath` — never assuming missing cache buckets are `0`), and ask **one clear
+  question with 3 usage-aware propositions**:
   1. **Balanced (Recommended)** — lightest fresh subscriptions, cross-provider review.
   2. **Fast & Light** — fastest junior builder + cross-provider review.
   3. **Careful / Max Quality** — strongest fresh frontier model + independent cross-provider review.
+- **Mechanical work → `intern` / `junior`:** Route pre-plan `rg`/caller inventories, long log reads, mechanical multi-file
+  edits/renames/deletes, standalone targeted PR fixes, `base-review`, Default advisory/confirm/land checks, and PR
+  housekeeping to the lightest fresh provider's `intern`/`junior` rank instead of burning `senior`/`frontier`.
+- **Single thread first; live subagents over shell CLIs:** Keep coupled plan → build → fix work in one warm thread (faster,
+  2×–5× fewer tokens, zero handoff loss). Delegate only for noisy bulk reads/logs, true parallel independent fan-out, or
+  fresh adversarial reviews — using native in-app subagents (same provider) or `t3 thread start` / `t3-workflow.ts`
+  (cross-provider) so work stays live and visible. Reserve opaque CLI invocations strictly for `review.ts` (which keeps
+  raw CLI safety flags: `codex exec` needs `-c allow_login_shell=false -c 'shell_environment_policy.inherit="core"' </dev/null`
+  and `-s read-only`; `agy` reviews run under `env -i` with `--sandbox --disable-slash-commands` and read-only deny
+  permissions; Codex builds use `-s danger-full-access` so they can commit and push).
+- **Cross-provider review:** run `review.ts` on a **different provider** than the builder when a fresh second provider is
+  available (or honor the user's chosen setup when other subscriptions are near cap). Never burn heavily loaded `codex`
+  frontier by default — use `medium` effort on a fresh `senior`/`junior` model (reserve `high` strictly for Strict PRs).
 
-## T3 Code: full UI visibility & durable workflows
+## T3 Code: durable single-thread workflows
 
 - **Full durable lifecycle (`t3-workflow.ts`, installed at `~/.t3/workflows/work-on-code.ts`):**
   - New task: `t3 workflow start work-on-code --key <key> --input '{"project":"<path>","goal":"...","strict":false}'`
   - Existing PR: `t3 workflow start work-on-code-review --key <key> --input '{"project":"<path>","pr":123,"worktreePath":"<path>"}'`
-  - Plan, Build, Fix, and Base Review all run as **live T3 threads** (watch tool calls, edits, diffs and steer live on
-    Mac or phone); the 3-proposition setup picker, strict confirm escalations, and land retries appear as native T3
-    `ask()` cards.
-- **Standalone delegated runs** (when running from an interactive session with T3 active): launch builders via
-  `t3 thread start <project> "<prompt>" --title "<step>" --provider <id> --model <slug> [--option <effort>] [--worktree <ref> --branch <name>] --wait --json`
-  and follow-ups via `t3 thread send <id> "<msg>" --wait --json`. Keep read-only reviews on `review.ts`.
+  - Plan, Build, and Fix run in **one warm live T3 worktree thread** (watch tool calls, edits, diffs and steer live on
+    Mac or phone); fresh `plan-review` and `base-review` appear as separate live read-only threads, and setup / strict
+    escalations / land retries appear as native T3 `ask()` cards.
+- **Interactive sessions (Antigravity, Claude Code, Codex):** stay in your current warm thread for read → plan → build →
+  fix instead of offloading builds to `t3 thread start`. Use native in-app subagents (or `t3 thread start` only when
+  cross-provider visibility is needed) strictly for the 3 delegation jobs above, and keep read-only verdicts on `review.ts`.
 
 ## Signing every step (model provenance)
 
@@ -75,8 +82,10 @@ Standard, queryable provenance with zero code comments or git tags:
   Agent-Step: build | fix-1 | fix-2
   ```
   Query anytime: `git log --format='%h %s | %(trailers:key=Agent-Model,valueonly,separator= )'`.
-- **Plan & Verdict:** include `Signed: <provider>/<model> (effort: <effort>)` in `## Debt plan` and `## Debt verdict`;
-  `review.ts` also logs `provider`, `model`, `effort` and `kind` to `~/.agents/work-on-code-runs.jsonl`.
+- **Plan, Verdict & Telemetry:** include `Signed: <provider>/<model> (effort: <effort>)` in `## Debt plan` and `## Debt verdict`;
+  `gate.ts`, `review.ts`, `land.ts`, and `t3-workflow.ts` all append structured JSONL records (`at`, `app`, `event`,
+  `provider`, `model`, `effort`, `verdict`, `tokens`, `seconds`, `outcome`) to `~/.agents/work-on-code-runs.jsonl` (`0600`)
+  regardless of which host app invoked them.
 
 ## Bundles & session hygiene
 

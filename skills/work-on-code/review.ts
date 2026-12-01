@@ -3,10 +3,10 @@
 // Default (advisory): one single-pass cross-provider review on non-strict PRs (never blocks merge on follow-up fixes).
 // Strict (--strict, or repo .work-on-code.json reviewer/strict globs): hard-blocking verdict + up to two confirms.
 // Land: a base merge resolved by hand, uses no round (gate.md).
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, mergedTree, meets, type Pr, prPolicyOf, proofOf, repoOf, reportVerdict, run } from "./gate";
+import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isRetargeted, logRun, mergedTree, meets, type Pr, prPolicyOf, proofOf, repoOf, reportVerdict, run } from "./gate";
 
 /** Confirm rounds after a strict full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
@@ -39,9 +39,50 @@ function parseAgyModel(model: string, effort?: string) {
   return { effort: resolvedEffort, model: match ? match[1]! : model };
 }
 
+type TokenCounts = { input?: number; output?: number; cacheRead?: number };
+
+function extractTokens(u?: Record<string, unknown>): TokenCounts | undefined {
+  if (!u || typeof u !== "object") return undefined;
+  const num = (k: string) => (typeof u[k] === "number" ? (u[k] as number) : undefined);
+  const input = num("input_tokens") ?? num("inputTokens");
+  const output = num("output_tokens") ?? num("outputTokens");
+  const cacheRead = num("cache_read_input_tokens") ?? num("cacheReadInputTokens");
+  return input !== undefined || output !== undefined || cacheRead !== undefined ? { input, output, cacheRead } : undefined;
+}
+
+function parseClaudeOutput(output: string) {
+  const primaryModels = new Set<string>();
+  let result: { is_error?: boolean; modelUsage?: Record<string, unknown>; result?: string; usage?: Record<string, unknown> } | undefined;
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let parsed: { type?: string; parent_tool_use_id?: unknown; message?: { model?: string } } & typeof result;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed.type === "assistant" && parsed.parent_tool_use_id == null &&
+        typeof parsed.message?.model === "string" && parsed.message.model) {
+      primaryModels.add(parsed.message.model);
+    } else if (parsed.type === "result") {
+      result = parsed;
+    }
+  }
+  const usageModels = Object.keys(result?.modelUsage ?? {});
+  const usedModel = primaryModels.size === 1
+    ? [...primaryModels][0]
+    : primaryModels.size === 0 && usageModels.length === 1
+      ? usageModels[0]
+      : undefined;
+  if (!result || result.is_error || typeof result.result !== "string" || !usedModel) {
+    throw new Error("cannot identify a single successful Claude review model");
+  }
+  return { report: result.result, usedModel, tokens: extractTokens(result.usage) };
+}
+
 function parseAgyOutput(output: string, requestedEffort?: string) {
   let initModel: string | undefined;
-  let result: { error?: string; response?: string; status?: string } | undefined;
+  let result: { error?: string; response?: string; status?: string; usage?: Record<string, unknown> } | undefined;
   for (const line of output.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let parsed: { event?: string; init?: { model?: string }; result?: typeof result };
@@ -64,6 +105,7 @@ function parseAgyOutput(output: string, requestedEffort?: string) {
     report: result.response,
     usedEffort: match?.[2] ?? requestedEffort,
     usedModel: match ? match[1] : initModel,
+    tokens: extractTokens(result.usage),
   };
 }
 
@@ -113,7 +155,7 @@ async function review() {
     const stop = { type: "command", command: 'printf %s "$CLAUDE_EFFORT" > "$REVIEW_EFFORT_FILE"' };
     const cmd = cli === "claude"
       ? ["claude", "-p", "--model", model, ...(effort ? ["--effort", effort] : []), "--permission-mode", "plan",
-         "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob", "--output-format", "json",
+         "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob", "--output-format", "stream-json", "--verbose",
          "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [stop] }] } })]
       : cli === "agy"
       ? ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands",
@@ -130,15 +172,12 @@ async function review() {
     let report = proc.stdout.toString();
     let usedModel: string | undefined;
     let usedEffort: string | undefined;
+    let tokens: TokenCounts | undefined;
     if (cli === "claude") {
-      const result = JSON.parse(report);
-      const models = Object.keys(result.modelUsage ?? {});
-      if (result.is_error || models.length !== 1) throw new Error("cannot identify a single successful Claude review model");
-      [usedModel] = models;
+      ({ report, usedModel, tokens } = parseClaudeOutput(report));
       usedEffort = (await Bun.file(effortFile).text()).trim();
-      report = result.result;
     } else if (cli === "agy") {
-      ({ report, usedEffort, usedModel } = parseAgyOutput(report, effort));
+      ({ report, usedEffort, usedModel, tokens } = parseAgyOutput(report, effort));
     } else {
       // Read only the startup settings, before any tool or model output.
       const header = proc.stderr.toString().split(/^user\r?$/m, 1)[0]!;
@@ -166,18 +205,33 @@ async function review() {
       mkdirSync(reports, { recursive: true });
       await Bun.write(join(reports, `${pr.headRefOid}.md`), report);
     }
-    // One line per posted run, so an audit can time reviews (statuses are not kept long enough to read back).
-    try {
-      const log = join(homedir(), ".agents", "work-on-code-runs.jsonl");
-      mkdirSync(join(homedir(), ".agents"), { recursive: true });
-      // Private PR URLs: owner-only before anything is written, whoever created the file.
-      appendFileSync(log, "", { mode: 0o600 });
-      chmodSync(log, 0o600);
-      appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(),
-        pr: pr.url, kind: isAdvisory ? "advisory" : (mode ?? "full"), provider: cli, model: usedModel, effort: usedEffort,
-        seconds: Math.round(performance.now() / 1000) })}\n`);
-    } catch {} // best effort: the verdict is already posted and kept
+    // One line per posted run, so an audit can time reviews and track bottlenecks across apps.
+    logRun({
+      event: "review",
+      pr: pr.url,
+      kind: isAdvisory ? "advisory" : (mode ?? "full"),
+      provider: cli,
+      model: usedModel,
+      effort: usedEffort,
+      verdict,
+      outcome: "ok",
+      seconds: Math.round(performance.now() / 1000),
+      ...(tokens ? { tokens } : {}),
+    });
     if (state === "failure") process.exitCode = 1;
+  } catch (e) {
+    logRun({
+      event: "review",
+      pr: pr.url,
+      kind: isAdvisory ? "advisory" : (mode ?? "full"),
+      provider: cli,
+      model: policyTarget.model,
+      effort: policyTarget.effort,
+      outcome: "error",
+      error: (e as Error).message,
+      seconds: Math.round(performance.now() / 1000),
+    });
+    throw e;
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

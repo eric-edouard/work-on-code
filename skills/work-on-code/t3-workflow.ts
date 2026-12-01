@@ -3,15 +3,14 @@
 // Zero hardcoded models: discovers live enabled providers, current models, rates and 24h/7d usage from ~/.t3/userdata.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const { workflow, step, agent, ask, title, tags, subject, stop, store } = T3;
+const { workflow, step, agent, ask, title, tags, subject, stop } = T3;
 
 const T3_USERDATA = join(process.env.T3CODE_HOME ?? join(homedir(), ".t3"), "userdata");
 const SKILL_DIR = join(homedir(), ".agents", "skills", "work-on-code");
-const PICKS_FILE = join(homedir(), ".agents", "work-on-code.json");
 const RUNS_LOG = join(homedir(), ".agents", "work-on-code-runs.jsonl");
 const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
@@ -35,15 +34,15 @@ const ProviderSchema = Schema.Struct({
     junior: Schema.String,
     intern: Schema.String,
   }),
-  tokens24h: Schema.Number,
-  tokens7d: Schema.Number,
+  quotaPercent: Schema.NullOr(Schema.Number),
+  tokens24h: Schema.NullOr(Schema.Number),
+  tokens7d: Schema.NullOr(Schema.Number),
 });
 
 const PickOptionSchema = Schema.Struct({
   label: Schema.String,
   skipPlan: Schema.Boolean,
-  planner: ModelChoiceSchema,
-  builder: ModelChoiceSchema,
+  main: ModelChoiceSchema,
   reviewerInstanceId: Schema.String,
   why: Schema.String,
 });
@@ -65,15 +64,6 @@ const ReviewResultSchema = Schema.Struct({
   headSha: Schema.String,
   report: Schema.String,
 });
-
-const LastPicksSchema = Schema.Struct({
-  skipPlan: Schema.Boolean,
-  plannerInstanceId: Schema.String,
-  builderInstanceId: Schema.String,
-  reviewerInstanceId: Schema.String,
-});
-
-const lastPicksEntry = store.entry("work-on-code/last-picks-v2", LastPicksSchema);
 
 type ProviderInfo = typeof ProviderSchema.Type;
 type ModelChoice = typeof ModelChoiceSchema.Type;
@@ -98,6 +88,18 @@ function maxEffort(a: string, b: string): string {
   return EFFORT_ORDER.indexOf(b) > EFFORT_ORDER.indexOf(a) ? b : a;
 }
 
+type ProviderInstanceCfg = {
+  driver?: string;
+  displayName?: string;
+  enabled?: boolean;
+  config?: { binaryPath?: string; homePath?: string };
+};
+
+function resolveHomePath(raw?: string): string {
+  if (!raw) return "";
+  return raw === "~" ? homedir() : raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+}
+
 function readUsageByBucket(): Map<string, { t24: number; t7d: number }> {
   const buckets = new Map<string, { t24: number; t7d: number }>();
   const cache = readJsonSafe(join(T3_USERDATA, "usage-scan-cache-v17.json"));
@@ -116,11 +118,7 @@ function readUsageByBucket(): Map<string, { t24: number; t7d: number }> {
 
   for (const [filePath, entry] of Object.entries(files)) {
     if (!entry || typeof entry.m !== "number" || now - entry.m > weekMs || !Array.isArray(entry.r)) continue;
-    const bucket = filePath.includes(".claude_overflow")
-      ? "claude-overflow"
-      : entry.p === "claude"
-        ? "claudeAgent"
-        : (entry.p ?? "other");
+    const bucket = entry.p === "claude" ? "claudeAgent" : (entry.p ?? "other");
     for (const row of entry.r) {
       if (!Array.isArray(row)) continue;
       const ts = typeof row[0] === "number" ? row[0] : 0;
@@ -134,6 +132,166 @@ function readUsageByBucket(): Map<string, { t24: number; t7d: number }> {
     }
   }
   return buckets;
+}
+
+function readClaudeHomeTokens(homePath: string): { t24: number; t7d: number } | null {
+  const projectsDir = join(homePath, "projects");
+  if (!existsSync(projectsDir)) return null;
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const weekMs = 7 * dayMs;
+  let t24 = 0;
+  let t7d = 0;
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(p);
+      } else if (entry.name.endsWith(".jsonl")) {
+        const st = statSync(p);
+        if (now - st.mtimeMs > weekMs) continue;
+        for (const line of readFileSync(p, "utf8").split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const j = JSON.parse(line) as { timestamp?: string; message?: { usage?: Record<string, unknown> } };
+            const u = j.message?.usage;
+            if (!u) continue;
+            const ts = j.timestamp ? Date.parse(j.timestamp) : st.mtimeMs;
+            if (!Number.isFinite(ts) || now - ts > weekMs) continue;
+            const tok =
+              (typeof u.input_tokens === "number" ? u.input_tokens : 0) +
+              (typeof u.output_tokens === "number" ? u.output_tokens : 0) +
+              (typeof u.cache_read_input_tokens === "number" ? u.cache_read_input_tokens : 0) +
+              (typeof u.cache_creation_input_tokens === "number" ? u.cache_creation_input_tokens : 0);
+            if (tok > 0) {
+              t7d += tok;
+              if (now - ts <= dayMs) t24 += tok;
+            }
+          } catch {}
+        }
+      }
+    }
+  };
+  try {
+    walk(projectsDir);
+    return { t24, t7d };
+  } catch {
+    return null;
+  }
+}
+
+async function readHttpQuotas(settings: Record<string, unknown> | null): Promise<Map<string, number>> {
+  const quotas = new Map<string, number>();
+  const sources = (settings?.usageLimitSources ?? {}) as Record<string, { kind?: string; url?: string; enabled?: boolean }>;
+  await Promise.all(
+    Object.values(sources).map(async (src) => {
+      if (!src || src.enabled === false || src.kind !== "http" || !src.url) return;
+      try {
+        const res = await fetch(src.url, { signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          accounts?: Array<{ id?: string; providerInstanceId?: string; windows?: Array<{ id?: string; label?: string; usedPercent?: number }> }>;
+        };
+        for (const acct of data.accounts ?? []) {
+          const id = acct.providerInstanceId ?? acct.id;
+          if (!id || !Array.isArray(acct.windows) || acct.windows.length === 0) continue;
+          const primary = acct.windows.filter((w) => !/3p|claude|gpt/i.test(`${w.id ?? ""} ${w.label ?? ""}`));
+          const pool = primary.length > 0 ? primary : acct.windows;
+          const pcts = pool.map((w) => w.usedPercent).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+          if (pcts.length > 0) quotas.set(id, Math.round(Math.max(...pcts) * 10) / 10);
+        }
+      } catch {}
+    }),
+  );
+  return quotas;
+}
+
+function readCodexQuota(homePath?: string): number | null {
+  const root = join(homePath || join(homedir(), ".codex"), "sessions");
+  if (!existsSync(root)) return null;
+  const recentFiles: Array<{ path: string; mtime: number }> = [];
+  const listDesc = (dir: string) =>
+    readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort()
+      .reverse();
+  try {
+    for (const y of listDesc(root).slice(0, 2)) {
+      for (const m of listDesc(join(root, y)).slice(0, 2)) {
+        for (const d of listDesc(join(root, y, m)).slice(0, 7)) {
+          const dayDir = join(root, y, m, d);
+          for (const f of readdirSync(dayDir)) {
+            if (!f.endsWith(".jsonl")) continue;
+            const p = join(dayDir, f);
+            recentFiles.push({ path: p, mtime: statSync(p).mtimeMs });
+          }
+          if (recentFiles.length >= 10) break;
+        }
+        if (recentFiles.length >= 10) break;
+      }
+      if (recentFiles.length >= 10) break;
+    }
+    recentFiles.sort((a, b) => b.mtime - a.mtime);
+    for (const { path: file } of recentFiles.slice(0, 5)) {
+      const lines = readFileSync(file, "utf8").trim().split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i]!.includes("rate_limits")) continue;
+        try {
+          const j = JSON.parse(lines[i]!) as {
+            rate_limits?: { primary?: { used_percent?: number }; secondary?: { used_percent?: number } };
+            payload?: { rate_limits?: { primary?: { used_percent?: number }; secondary?: { used_percent?: number } } };
+          };
+          const rl = j.payload?.rate_limits ?? j.rate_limits;
+          const pcts = [rl?.primary?.used_percent, rl?.secondary?.used_percent].filter(
+            (v): v is number => typeof v === "number" && Number.isFinite(v),
+          );
+          if (pcts.length > 0) return Math.round(Math.max(...pcts) * 10) / 10;
+        } catch {}
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function readAgyLiveSlugs(binaryPath?: string): string[] {
+  try {
+    const out = execFileSync(binaryPath || "agy", ["models"], {
+      encoding: "utf8",
+      timeout: 15_000,
+      maxBuffer: 4 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const seen = new Set<string>();
+    const slugs: string[] = [];
+    for (const line of out.split(/\r?\n/)) {
+      const raw = /^([a-z0-9][a-z0-9._-]*)\s/i.exec(line.trim())?.[1];
+      if (!raw || !/^gemini-/i.test(raw) || /orchestrator/i.test(raw)) continue;
+      const base = raw.replace(/-(xhigh|max|high|medium|low|minimal|none|ultra)$/i, "");
+      if (!seen.has(base)) {
+        seen.add(base);
+        slugs.push(base);
+      }
+    }
+    return slugs;
+  } catch {
+    return [];
+  }
+}
+
+function loadScore(p: ProviderInfo): number {
+  if (p.quotaPercent !== null) return p.quotaPercent;
+  if (p.tokens24h !== null) return Math.min(95, 50 + Math.round((p.tokens24h / 10_000_000) * 10));
+  return 85;
+}
+
+function formatLoad(p: ProviderInfo): string {
+  const parts: string[] = [];
+  if (p.quotaPercent !== null) parts.push(`${p.quotaPercent}% quota`);
+  if (p.tokens24h !== null) parts.push(`24h: ${fmtTokens(p.tokens24h)}`);
+  if (p.tokens7d !== null) parts.push(`7d: ${fmtTokens(p.tokens7d)}`);
+  if (p.quotaPercent === null) parts.push(parts.length > 0 ? "quota % unknown" : "usage unknown");
+  return parts.join(", ");
 }
 
 function readCodexLiveSlugs(): string[] {
@@ -181,11 +339,17 @@ function rankModels(slugs: string[], ratesDoc: Record<string, Record<string, unk
   const ordered = !trustOrder && indexed.every((x) => x.cost !== null)
     ? [...indexed].sort((a, b) => (b.cost! !== a.cost! ? b.cost! - a.cost! : a.idx - b.idx)).map((x) => x.slug)
     : pool;
+  // Sub-$1/M-output nano models (e.g. Luna/Haiku tier) stay at intern; never promote them to junior build/review.
+  const coding = ordered.filter((slug) => {
+    const c = costOf(slug);
+    return c === null || c >= 1e-6;
+  });
+  const main = coding.length > 0 ? coding : ordered;
+  const intern = ordered[ordered.length - 1]!;
 
-  if (ordered.length === 1) return { frontier: ordered[0]!, senior: ordered[0]!, junior: ordered[0]!, intern: ordered[0]! };
-  if (ordered.length === 2) return { frontier: ordered[0]!, senior: ordered[0]!, junior: ordered[1]!, intern: ordered[1]! };
-  if (ordered.length === 3) return { frontier: ordered[0]!, senior: ordered[1]!, junior: ordered[2]!, intern: ordered[2]! };
-  return { frontier: ordered[0]!, senior: ordered[1]!, junior: ordered[2]!, intern: ordered[3]! };
+  if (main.length === 1) return { frontier: main[0]!, senior: main[0]!, junior: main[0]!, intern };
+  if (main.length === 2) return { frontier: main[0]!, senior: main[1]!, junior: main[1]!, intern };
+  return { frontier: main[0]!, senior: main[1]!, junior: main[2]!, intern };
 }
 
 function modelOptionsFor(driver: string, effort: string): Array<{ id: string; value: string }> | undefined {
@@ -200,9 +364,9 @@ function toAgentModel(choice: ModelChoice) {
   return { instanceId: choice.instanceId, ...(choice.model ? { model: choice.model } : {}), ...(options ? { options } : {}) };
 }
 
-function runtimeModeFor(choice: ModelChoice): "full-access" | "auto" {
-  if (choice.driver !== "codex") return "full-access";
-  return readJsonSafe(PICKS_FILE)?.codexBuildSandbox === "danger-full-access" ? "full-access" : "auto";
+function runtimeModeFor(_choice: ModelChoice): "full-access" {
+  // Full-access lets worktree builders (including Codex) run tests, commit, and push themselves.
+  return "full-access";
 }
 
 function signLine(choice: ModelChoice): string {
@@ -267,28 +431,22 @@ function pickCrossProviderReviewer(
     return { instanceId: "codex", cli: "codex", model: fallbackSlug, effort: defaultEffort };
   }
   const cli: "codex" | "claude" | "agy" = chosen.driver === "claudeAgent" ? "claude" : chosen.driver === "antigravity" ? "agy" : "codex";
-  const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank; effort?: string }> | null;
-  const userPick = picks?.[rank];
-  const targetRank: Rank = userPick?.cli === cli && userPick.as && (strict || userPick.as !== "frontier") ? userPick.as : rank;
-  const rawModel = chosen.ranks[targetRank] || chosen.ranks.senior || chosen.ranks.frontier;
+  const rawModel = chosen.ranks[rank] || chosen.ranks.senior || chosen.ranks.frontier;
   const model = cli === "agy" ? rawModel.replace(/-(xhigh|max|high|medium|low|minimal|none|ultra)$/i, "") : rawModel;
-  const effort = strict ? maxEffort(defaultEffort, userPick?.cli === cli && userPick.effort ? userPick.effort : defaultEffort) : defaultEffort;
-  return { instanceId: chosen.instanceId, cli, model, effort };
+  return { instanceId: chosen.instanceId, cli, model, effort: defaultEffort };
 }
 
 function reviewerEnvFor(instanceId: string): Record<string, string | undefined> | undefined {
-  if (instanceId === "claude-overflow") {
-    const dir = join(homedir(), ".claude_overflow");
-    if (existsSync(dir)) return { CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: undefined };
-  }
-  if (instanceId === "claudeAgent") return { ANTHROPIC_API_KEY: undefined };
-  return undefined;
+  const settings = readJsonSafe(join(T3_USERDATA, "settings.json"));
+  const cfg = ((settings?.providerInstances ?? {}) as Record<string, ProviderInstanceCfg>)[instanceId];
+  const driver = cfg?.driver ?? instanceId;
+  if (driver !== "claudeAgent") return undefined;
+  const home = resolveHomePath(cfg?.config?.homePath);
+  if (home && existsSync(home)) return { CLAUDE_CONFIG_DIR: home, ANTHROPIC_API_KEY: undefined };
+  return { ANTHROPIC_API_KEY: undefined };
 }
 
-function discoverProviders(
-  strict: boolean,
-  lastPicks?: { skipPlan: boolean; plannerInstanceId: string; builderInstanceId: string; reviewerInstanceId: string },
-) {
+async function discoverProviders(strict: boolean) {
   const settings = readJsonSafe(join(T3_USERDATA, "settings.json"));
   const manifestWrap = readJsonSafe(join(T3_USERDATA, "model-manifest.json"));
   const manifest = (manifestWrap?.manifest ?? {}) as {
@@ -296,9 +454,10 @@ function discoverProviders(
     providers?: Record<string, { models?: Array<{ slug?: string; status?: string }> }>;
   };
   const ratesDoc = ((readJsonSafe(join(T3_USERDATA, "usage-model-rates.json"))?.document ?? {}) as Record<string, Record<string, unknown>>);
-  const usage = readUsageByBucket();
+  const tokenBuckets = readUsageByBucket();
+  const httpQuotas = await readHttpQuotas(settings);
   const codexLive = readCodexLiveSlugs();
-  const rawInstances = (settings?.providerInstances ?? {}) as Record<string, { driver?: string; displayName?: string; enabled?: boolean }>;
+  const rawInstances = (settings?.providerInstances ?? {}) as Record<string, ProviderInstanceCfg>;
 
   const providers: ProviderInfo[] = [];
   for (const [instanceId, cfg] of Object.entries(rawInstances)) {
@@ -309,14 +468,41 @@ function discoverProviders(
       .map((m) => m.slug!);
     const manifestCurrent = (manifest.currentModels?.[driver] ?? []).filter((s) => manifestModels.length === 0 || manifestModels.includes(s));
     const useCodexLive = driver === "codex" && codexLive.length > 0;
-    const slugs = useCodexLive ? codexLive : manifestCurrent.length > 0 ? manifestCurrent : manifestModels;
+    const agyLive = driver === "antigravity" ? readAgyLiveSlugs(cfg.config?.binaryPath) : [];
+    const slugs = useCodexLive
+      ? codexLive
+      : agyLive.length > 0
+        ? agyLive
+        : manifestCurrent.length > 0
+          ? manifestCurrent
+          : manifestModels;
     const ranks = rankModels(slugs, ratesDoc, useCodexLive);
-    const u = usage.get(instanceId) ?? (instanceId === driver ? usage.get(driver) : undefined) ?? { t24: 0, t7d: 0 };
-    providers.push({ instanceId, driver, displayName: cfg.displayName ?? instanceId, ranks, tokens24h: u.t24, tokens7d: u.t7d });
+    const home = resolveHomePath(cfg.config?.homePath);
+    const quotaPercent =
+      httpQuotas.get(instanceId) ??
+      (instanceId === driver ? httpQuotas.get(driver) : undefined) ??
+      (driver === "codex" ? readCodexQuota(home || undefined) : null) ??
+      null;
+    const tokenEntry =
+      driver === "claudeAgent" && home
+        ? readClaudeHomeTokens(home)
+        : (tokenBuckets.get(instanceId) ?? (instanceId === driver ? tokenBuckets.get(driver) : undefined) ?? null);
+    providers.push({
+      instanceId,
+      driver,
+      displayName: cfg.displayName ?? instanceId,
+      ranks,
+      quotaPercent,
+      tokens24h: tokenEntry?.t24 ?? null,
+      tokens7d: tokenEntry?.t7d ?? null,
+    });
   }
 
   const byLoad = [...providers].sort(
-    (a, b) => Number(!a.ranks.frontier) - Number(!b.ranks.frontier) || a.tokens24h - b.tokens24h || a.tokens7d - b.tokens7d,
+    (a, b) =>
+      Number(!a.ranks.frontier) - Number(!b.ranks.frontier) ||
+      loadScore(a) - loadScore(b) ||
+      (a.tokens7d ?? Number.MAX_SAFE_INTEGER) - (b.tokens7d ?? Number.MAX_SAFE_INTEGER),
   );
   const knownByLoad = byLoad.filter((p) => Boolean(p.ranks.frontier));
   const makeChoice = (p: ProviderInfo, rank: Rank, effort: string): ModelChoice => ({
@@ -327,9 +513,13 @@ function discoverProviders(
     rank,
   });
 
-  const fresh = knownByLoad.filter((p) => p.tokens24h < 50_000_000).map((p) => `${p.displayName} (${fmtTokens(p.tokens24h)})`);
-  const heavy = knownByLoad.filter((p) => p.tokens24h >= 50_000_000).map((p) => `${p.displayName} (${fmtTokens(p.tokens24h)})`);
-  const headline = [fresh.length ? `Fresh 24h: ${fresh.join(", ")}` : "", heavy.length ? `Heavy 24h: ${heavy.join(", ")}` : ""]
+  const fresh = knownByLoad
+    .filter((p) => p.quotaPercent !== null && p.quotaPercent < 50)
+    .map((p) => `${p.displayName} (${p.quotaPercent}%)`);
+  const loaded = knownByLoad
+    .filter((p) => p.quotaPercent === null || p.quotaPercent >= 50)
+    .map((p) => `${p.displayName} (${formatLoad(p)})`);
+  const headline = [fresh.length ? `Fresh: ${fresh.join(", ")}` : "", loaded.length ? `Other: ${loaded.join(", ")}` : ""]
     .filter(Boolean)
     .join(" · ") || "Usage ready";
 
@@ -337,74 +527,61 @@ function discoverProviders(
   const lightest = knownByLoad[0] ?? byLoad[0];
   const second = knownByLoad[1] ?? lightest;
   if (lightest && second) {
-    // Proposition 1: Balanced (Recommended) — senior rank on lightest fresh provider + cross-provider review
-    const p1Plan = makeChoice(lightest, strict ? "frontier" : "senior", strict ? "high" : "medium");
-    const p1Build = makeChoice(lightest, strict ? "frontier" : "senior", strict ? "high" : "medium");
-    const p1Rev = pickCrossProviderReviewer(byLoad, p1Build.driver, strict, false);
+    // Proposition 1: Balanced (Recommended) — one warm senior thread (frontier on strict) + fresh cross-provider review
+    const p1Main = makeChoice(lightest, strict ? "frontier" : "senior", strict ? "high" : "medium");
+    const p1Rev = pickCrossProviderReviewer(byLoad, p1Main.driver, strict, false);
     options.push({
-      label: `1. Balanced (Recommended) — ${strict ? `Plan & Build ${lightest.displayName}` : `Build ${lightest.displayName} (${p1Build.model})`}, Cross-review ${p1Rev.instanceId}/${p1Rev.model}`,
+      label: `1. Balanced (Recommended) — ${lightest.displayName} (${p1Main.model}), Review ${p1Rev.instanceId}/${p1Rev.model}`,
       skipPlan: !strict,
-      planner: p1Plan,
-      builder: p1Build,
+      main: p1Main,
       reviewerInstanceId: p1Rev.instanceId,
       why: strict
-        ? "Strict track: full frontier plan + plan review + blocking cross-provider verdict on your lightest subscriptions."
-        : "Default track: strong senior builder on your lightest subscription + 1 advisory cross-provider review, zero confirm loop.",
+        ? "Strict track: one warm frontier worktree thread (plan -> plan-review -> build -> fix) + blocking cross-provider verdict."
+        : "Default track: one warm senior worktree thread (1-line plan + build + fix) + 1 advisory cross-provider review.",
     });
 
-    // Proposition 2: Fast & Light (keeps full plan when strict)
-    const fastProv = second.driver === "antigravity" || second.tokens24h <= lightest.tokens24h ? second : lightest;
-    const p2Plan = makeChoice(fastProv, strict ? "frontier" : "junior", strict ? "high" : "medium");
-    const p2Build = makeChoice(fastProv, strict ? "frontier" : "junior", strict ? "high" : "medium");
-    const p2Rev = pickCrossProviderReviewer(byLoad, p2Build.driver, strict, false);
+    // Proposition 2: Fast & Light — junior (e.g. Hydrogen) on lightest fresh subscription + fresh cross-provider review
+    const fastProv = loadScore(second) <= loadScore(lightest) ? second : lightest;
+    const p2Main = makeChoice(fastProv, strict ? "frontier" : "junior", strict ? "high" : "medium");
+    const p2Rev = pickCrossProviderReviewer(byLoad, p2Main.driver, strict, false);
     options.push({
       label: strict
-        ? `2. Alternate Fresh Provider — Plan & Build ${fastProv.displayName} (${p2Build.model}), Cross-review ${p2Rev.instanceId}/${p2Rev.model}`
-        : `2. Fast & Light — Build ${fastProv.displayName} (${p2Build.model}), Advisory review ${p2Rev.instanceId}/${p2Rev.model}`,
+        ? `2. Alternate Fresh Provider — ${fastProv.displayName} (${p2Main.model}), Review ${p2Rev.instanceId}/${p2Rev.model}`
+        : `2. Fast & Light — ${fastProv.displayName} (${p2Main.model}), Advisory review ${p2Rev.instanceId}/${p2Rev.model}`,
       skipPlan: !strict,
-      planner: p2Plan,
-      builder: p2Build,
+      main: p2Main,
       reviewerInstanceId: p2Rev.instanceId,
       why: strict
         ? "Uses your alternate fresh subscription with full strict-track rigor."
-        : "Fastest & cheapest: skips separate planning thread, fast junior model, 1 advisory cross-provider check.",
+        : "Fastest & cheapest: one warm junior thread + 1 advisory cross-provider check.",
     });
 
-    // Proposition 3: Careful / Max Quality
-    const p3Plan = makeChoice(lightest, "frontier", "high");
-    const p3Build = makeChoice(lightest, "frontier", "high");
-    const p3Rev = pickCrossProviderReviewer(byLoad, p3Build.driver, strict, false);
+    // Proposition 3: Careful / Max Quality — one warm frontier thread with explicit plan turn + cross-provider review
+    const p3Main = makeChoice(lightest, "frontier", "high");
+    const p3Rev = pickCrossProviderReviewer(byLoad, p3Main.driver, strict, false);
     options.push({
-      label: `3. Careful / Max Quality — Plan & Build ${lightest.displayName} (${p3Build.model}), Cross-review ${p3Rev.instanceId}/${p3Rev.model}`,
+      label: `3. Careful / Max Quality — ${lightest.displayName} (${p3Main.model}), Review ${p3Rev.instanceId}/${p3Rev.model}`,
       skipPlan: false,
-      planner: p3Plan,
-      builder: p3Build,
+      main: p3Main,
       reviewerInstanceId: p3Rev.instanceId,
-      why: "Dedicated frontier plan thread + frontier build on your lightest provider + cross-provider review.",
+      why: "One warm frontier worktree thread (explicit plan turn -> build -> fix) + cross-provider review.",
     });
-  }
-
-  if (lastPicks) {
-    const lp = providers.find((p) => p.instanceId === lastPicks.plannerInstanceId);
-    const lb = providers.find((p) => p.instanceId === lastPicks.builderInstanceId);
-    if (lp && lb) {
-      const lRev = pickCrossProviderReviewer(byLoad, lb.driver, strict, false, lastPicks.reviewerInstanceId);
-      options.push({
-        label: `Last used — Plan ${lp.displayName}, Build ${lb.displayName}, Review ${lRev.instanceId}/${lRev.model}`,
-        skipPlan: strict ? false : lastPicks.skipPlan,
-        planner: makeChoice(lp, strict ? "frontier" : "senior", strict ? "high" : "medium"),
-        builder: makeChoice(lb, strict ? "frontier" : "junior", strict ? "high" : "medium"),
-        reviewerInstanceId: lRev.instanceId,
-        why: "Repeats your last chosen setup.",
-      });
-    }
   }
 
   const usageSummary: Record<string, string> = {};
   for (const p of byLoad) {
-    usageSummary[p.displayName] = `24h: ${fmtTokens(p.tokens24h)}, 7d: ${fmtTokens(p.tokens7d)} | frontier=${p.ranks.frontier || "default"}, senior=${p.ranks.senior || "default"}, junior=${p.ranks.junior || "default"}`;
+    usageSummary[p.displayName] = `${formatLoad(p)} | frontier=${p.ranks.frontier || "default"}, senior=${p.ranks.senior || "default"}, junior=${p.ranks.junior || "default"}, intern=${p.ranks.intern || "default"}`;
   }
   return { providers: byLoad, options, usageSummary, headline };
+}
+
+function logWorkflowRun(entry: Record<string, unknown>) {
+  try {
+    mkdirSync(join(homedir(), ".agents"), { recursive: true });
+    appendFileSync(RUNS_LOG, "", { mode: 0o600 });
+    chmodSync(RUNS_LOG, 0o600);
+    appendFileSync(RUNS_LOG, `${JSON.stringify({ at: new Date().toISOString(), app: "t3", event: "workflow", ...entry })}\n`);
+  } catch {}
 }
 
 function readLatestPostedRun(prUrl: string, fallbackReviewer: string): { reviewer: string; kind?: string } {
@@ -412,8 +589,8 @@ function readLatestPostedRun(prUrl: string, fallbackReviewer: string): { reviewe
     if (!existsSync(RUNS_LOG)) return { reviewer: fallbackReviewer };
     const lines = readFileSync(RUNS_LOG, "utf8").trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
-      const row = JSON.parse(lines[i]!) as { pr?: string; kind?: string; provider?: string; model?: string; effort?: string };
-      if (row.pr === prUrl && row.model) {
+      const row = JSON.parse(lines[i]!) as { event?: string; outcome?: string; pr?: string; kind?: string; provider?: string; model?: string; effort?: string };
+      if (row.pr === prUrl && row.model && (row.event === undefined || row.event === "review") && row.outcome !== "error") {
         return { reviewer: `${row.provider ?? "reviewer"}/${row.model} (effort: ${row.effort ?? "default"})`, kind: row.kind };
       }
     }
@@ -450,7 +627,7 @@ function runReviewScript(
   let stdout = "";
   let stderr = "";
   let exited = 0;
-  const env: Record<string, string | undefined> = { ...process.env, ...extraEnv };
+  const env: Record<string, string | undefined> = { ...process.env, WOC_APP: "t3", ...extraEnv };
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete env[k];
   try {
     stdout = execFileSync("bun", [join(SKILL_DIR, "review.ts"), ...args], {
@@ -577,7 +754,7 @@ function runLandScript(worktreePath: string, prNumber: number, baseCheckedSha?: 
   try {
     const out = execFileSync("bun", [join(SKILL_DIR, "land.ts"), String(prNumber)], {
       cwd: homedir(),
-      env: { ...process.env, LAND_DIR: worktreePath, ...(baseCheckedSha ? { LAND_BASE_CHECKED: baseCheckedSha } : {}) },
+      env: { ...process.env, WOC_APP: "t3", LAND_DIR: worktreePath, ...(baseCheckedSha ? { LAND_BASE_CHECKED: baseCheckedSha } : {}) },
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
       maxBuffer: 16 * 1024 * 1024,
@@ -644,7 +821,7 @@ function* runReviewAndLand(ctx: {
       timeout: "2 days",
     });
     if (Option.isNone(pick)) return yield* stop("fixer selection timed out");
-    fixerChoice = (ctx.options.find((o) => o.label === pick.value.choice) ?? ctx.options[0]!).builder;
+    fixerChoice = (ctx.options.find((o) => o.label === pick.value.choice) ?? ctx.options[0]!).main;
   }
 
   if (fullVerdict.advisory) {
@@ -774,11 +951,12 @@ function* runReviewAndLand(ctx: {
       merged = landRes.merged;
       landOutput = landRes.output;
       if (!merged && landRes.exitCode === 3 && attempt < 4 && landRes.baseCheckedHint && landRes.baseDiffRange) {
-        const baseProv = ctx.providers.find((p) => Boolean(p.ranks.junior)) ?? ctx.providers[0]!;
+        const baseRank: Rank = ctx.strict ? "junior" : "intern";
+        const baseProv = ctx.providers.find((p) => Boolean(p.ranks[baseRank])) ?? ctx.providers[0]!;
         const baseCheck = yield* agent(`base-review-${attempt}`, {
           project: ctx.project,
           interactionMode: "plan",
-          model: toAgentModel({ instanceId: baseProv.instanceId, driver: baseProv.driver, model: baseProv.ranks.junior || baseProv.ranks.frontier, effort: "medium", rank: "junior" }),
+          model: toAgentModel({ instanceId: baseProv.instanceId, driver: baseProv.driver, model: baseProv.ranks[baseRank] || baseProv.ranks.junior || baseProv.ranks.frontier, effort: "medium", rank: baseRank }),
           title: `Base review PR #${ctx.prNumber} (attempt ${attempt})`,
           brief: `Read ${join(SKILL_DIR, "base-review.md")} and check git diff ${landRes.baseDiffRange} in ${ctx.worktreePath}. Do not edit files.\n\n${landRes.output}`,
           returns: Schema.Struct({ clean: Schema.Boolean, summary: Schema.String }),
@@ -805,6 +983,22 @@ function* runReviewAndLand(ctx: {
     if (!merged) return yield* stop(`PR #${ctx.prNumber} did not merge`);
   }
 
+  yield* step(
+    "log-workflow",
+    { returns: Schema.Void },
+    Effect.sync(() =>
+      logWorkflowRun({
+        pr: ctx.prUrl,
+        track: fullVerdict.advisory ? "default" : "strict",
+        builder: ctx.fixerChoice ? `${ctx.fixerChoice.instanceId}/${ctx.fixerChoice.model}` : "external",
+        reviewer: latest.reviewer,
+        verdict: latest.verdict,
+        reworkRounds: fixNotes.length,
+        outcome: merged ? "merged" : ctx.autoLand ? "unmerged" : "reviewed",
+      }),
+    ),
+  );
+
   return { merged, track: fullVerdict.advisory ? "default" : "strict", verdict: latest.verdict, reviewer: latest.reviewer, compound, landOutput };
 }
 
@@ -820,8 +1014,6 @@ workflow(
       goal: Schema.String,
       baseRef: Schema.optional(Schema.String),
       strict: Schema.optional(Schema.Boolean),
-      planner: Schema.optional(Schema.String),
-      builder: Schema.optional(Schema.String),
       autoLand: Schema.optional(Schema.Boolean),
     }),
   },
@@ -837,77 +1029,53 @@ workflow(
     const discovery = yield* step(
       "discover-providers",
       { returns: DiscoverySchema },
-      Effect.gen(function* () {
-        const last = yield* lastPicksEntry.get;
-        return discoverProviders(strict, Option.isSome(last) ? last.value : undefined);
-      }),
+      Effect.promise(() => discoverProviders(strict)),
     );
     if (discovery.providers.length === 0) return yield* stop("no enabled T3 providers found");
 
-    const explicitPlanner = payload.planner ? discovery.providers.find((p) => p.instanceId === payload.planner) : undefined;
-    const explicitBuilder = payload.builder ? discovery.providers.find((p) => p.instanceId === payload.builder) : undefined;
-    let skipPlan = !strict;
-    let plannerChoice: ModelChoice;
-    let builderChoice: ModelChoice;
-    let reviewerInstanceId: string | undefined;
+    const pick = yield* ask("pick-setup", {
+      title: `How should we run "${payload.goal.slice(0, 60)}"? (${discovery.headline})`,
+      choices: discovery.options.map((o) => o.label),
+      data: {
+        goal: payload.goal,
+        track,
+        usageByProvider: discovery.usageSummary,
+        propositions: discovery.options.map((o) => ({ option: o.label, why: o.why })),
+      },
+      timeout: "2 days",
+    });
+    if (Option.isNone(pick)) return yield* stop("setup selection timed out");
+    const chosen = discovery.options.find((o) => o.label === pick.value.choice) ?? discovery.options[0]!;
+    const skipPlan = strict ? false : chosen.skipPlan;
+    const mainChoice = chosen.main;
+    const reviewerInstanceId = chosen.reviewerInstanceId;
+    yield* tags(["work-on-code", track, `main:${mainChoice.instanceId}`]);
 
-    if (explicitPlanner && explicitBuilder) {
-      plannerChoice = { instanceId: explicitPlanner.instanceId, driver: explicitPlanner.driver, model: explicitPlanner.ranks[strict ? "frontier" : "senior"] || explicitPlanner.ranks.frontier, effort: strict ? "high" : "medium", rank: strict ? "frontier" : "senior" };
-      builderChoice = { instanceId: explicitBuilder.instanceId, driver: explicitBuilder.driver, model: explicitBuilder.ranks[strict ? "frontier" : "junior"] || explicitBuilder.ranks.frontier, effort: strict ? "high" : "medium", rank: strict ? "frontier" : "junior" };
-      reviewerInstanceId = pickCrossProviderReviewer(discovery.providers, builderChoice.driver, strict, false).instanceId;
-    } else {
-      const pick = yield* ask("pick-setup", {
-        title: `How should we run "${payload.goal.slice(0, 60)}"? (${discovery.headline})`,
-        choices: discovery.options.map((o) => o.label),
-        data: {
-          goal: payload.goal,
-          track,
-          usageByProvider: discovery.usageSummary,
-          propositions: discovery.options.map((o) => ({ option: o.label, why: o.why })),
-        },
-        timeout: "2 days",
-      });
-      if (Option.isNone(pick)) return yield* stop("setup selection timed out");
-      const chosen = discovery.options.find((o) => o.label === pick.value.choice) ?? discovery.options[0]!;
-      skipPlan = strict ? false : chosen.skipPlan;
-      plannerChoice = chosen.planner;
-      builderChoice = chosen.builder;
-      reviewerInstanceId = chosen.reviewerInstanceId;
-    }
-
-    yield* step(
-      "save-last-picks",
-      { returns: Schema.Void },
-      lastPicksEntry.set({
-        skipPlan,
-        plannerInstanceId: plannerChoice.instanceId,
-        builderInstanceId: builderChoice.instanceId,
-        reviewerInstanceId: reviewerInstanceId ?? "",
-      }),
-    );
-    yield* tags(["work-on-code", track, `build:${builderChoice.instanceId}`]);
-
+    // Single-thread-first: one warm worktree thread owns read -> plan -> build -> fix (zero cold re-reads).
     let planSignature = "skipped";
-    let debtPlan = `Track: ${track}\nSigned: skipped (1-line plan in builder)`;
+    let debtPlan = `Track: ${track}\nSigned: ${signLine(mainChoice)}`;
+    let warmThreadId: string | undefined;
     if (!skipPlan) {
-      planSignature = signLine(plannerChoice);
+      planSignature = signLine(mainChoice);
       const planRun = yield* agent("plan", {
         project: payload.project,
-        interactionMode: "plan",
-        model: toAgentModel(plannerChoice),
-        title: `Plan: ${payload.goal.slice(0, 70)}`,
+        workspace: { type: "worktree", baseRef, startFromOrigin: true },
+        runtimeMode: runtimeModeFor(mainChoice),
+        model: toAgentModel(mainChoice),
+        title: `${payload.goal.slice(0, 75)}`,
         brief: [
           `Read ${join(SKILL_DIR, "SKILL.md")} and the repo's AGENTS.md.`,
           `Goal: ${payload.goal}. Track: ${track}.`,
-          `Do not edit files. Produce a concise ## Debt plan ending with:\nSigned: ${planSignature}`,
+          `Do NOT edit files yet. Inspect the codebase and produce a concise ## Debt plan ending with:\nSigned: ${planSignature}`,
         ].join("\n\n"),
         returns: Schema.Struct({ debtPlan: Schema.String, summary: Schema.String }),
         timeout: "45 minutes",
       });
+      warmThreadId = planRun.thread;
       debtPlan = planRun.value.debtPlan;
 
       if (strict) {
-        const revProv = discovery.providers.find((p) => p.instanceId !== plannerChoice.instanceId && p.ranks.senior) ?? discovery.providers[0]!;
+        const revProv = discovery.providers.find((p) => p.instanceId !== mainChoice.instanceId && p.ranks.senior) ?? discovery.providers[0]!;
         const planRevChoice: ModelChoice = { instanceId: revProv.instanceId, driver: revProv.driver, model: revProv.ranks.senior || revProv.ranks.frontier, effort: "medium", rank: "senior" };
         const planCheck = yield* agent("plan-review", {
           project: payload.project,
@@ -922,23 +1090,26 @@ workflow(
       }
     }
 
-    const buildRun = yield* agent("build", {
-      project: payload.project,
-      workspace: { type: "worktree", baseRef, startFromOrigin: true },
-      runtimeMode: runtimeModeFor(builderChoice),
-      model: toAgentModel(builderChoice),
-      title: `Build: ${payload.goal.slice(0, 70)}`,
-      brief: [
-        `Read ${join(SKILL_DIR, "SKILL.md")} and the repo's AGENTS.md.`,
-        `Goal: ${payload.goal}. Track: ${track}.`,
-        `Debt plan:\n${debtPlan}`,
-        trailerInstruction(builderChoice, "build"),
-        "Implement cleanly, run relevant tests, push your branch, and open a PR whose description includes ## Debt plan (with Signed: line). Do NOT run review.ts or merge.",
-        "Return prNumber, prUrl, branch, absolute worktreePath (pwd), and summary.",
-      ].join("\n\n"),
-      returns: Schema.Struct({ prNumber: Schema.Number, prUrl: Schema.String, branch: Schema.String, worktreePath: Schema.String, summary: Schema.String }),
-      timeout: "2 hours",
-    });
+    const buildBrief = [
+      ...(warmThreadId ? [] : [`Read ${join(SKILL_DIR, "SKILL.md")} and the repo's AGENTS.md.`, `Goal: ${payload.goal}. Track: ${track}.`]),
+      `Debt plan:\n${debtPlan}`,
+      trailerInstruction(mainChoice, "build"),
+      "Implement cleanly, run relevant tests, push your branch, and open a PR whose description includes ## Debt plan (with Signed: line). Do NOT run review.ts or merge.",
+      "Return prNumber, prUrl, branch, absolute worktreePath (pwd), and summary.",
+    ].join("\n\n");
+    const buildSchema = Schema.Struct({ prNumber: Schema.Number, prUrl: Schema.String, branch: Schema.String, worktreePath: Schema.String, summary: Schema.String });
+    const buildRun = warmThreadId
+      ? yield* agent("build", { thread: warmThreadId, brief: buildBrief, returns: buildSchema, timeout: "2 hours" })
+      : yield* agent("build", {
+          project: payload.project,
+          workspace: { type: "worktree", baseRef, startFromOrigin: true },
+          runtimeMode: runtimeModeFor(mainChoice),
+          model: toAgentModel(mainChoice),
+          title: `${payload.goal.slice(0, 75)}`,
+          brief: buildBrief,
+          returns: buildSchema,
+          timeout: "2 hours",
+        });
 
     yield* subject(buildRun.value.prUrl);
     const outcome = yield* runReviewAndLand({
@@ -952,9 +1123,9 @@ workflow(
       options: discovery.options,
       usageSummary: discovery.usageSummary,
       headline: discovery.headline,
-      builderDriver: builderChoice.driver,
+      builderDriver: mainChoice.driver,
       reviewerInstanceId,
-      fixerChoice: builderChoice,
+      fixerChoice: mainChoice,
       existingThreadId: buildRun.thread,
     });
 
@@ -962,7 +1133,7 @@ workflow(
       prNumber: buildRun.value.prNumber,
       prUrl: buildRun.value.prUrl,
       ...outcome,
-      signatures: { plan: planSignature, build: signLine(builderChoice), reviewer: outcome.reviewer },
+      signatures: { plan: planSignature, build: signLine(mainChoice), reviewer: outcome.reviewer },
     };
   }),
 );
@@ -979,7 +1150,6 @@ workflow(
       pr: Schema.Number,
       worktreePath: Schema.String,
       strict: Schema.optional(Schema.Boolean),
-      fixer: Schema.optional(Schema.String),
       autoLand: Schema.optional(Schema.Boolean),
     }),
   },
@@ -1003,16 +1173,8 @@ workflow(
     const discovery = yield* step(
       "discover-providers",
       { returns: DiscoverySchema },
-      Effect.gen(function* () {
-        const last = yield* lastPicksEntry.get;
-        return discoverProviders(strict, Option.isSome(last) ? last.value : undefined);
-      }),
+      Effect.promise(() => discoverProviders(strict)),
     );
-
-    const explicit = payload.fixer ? discovery.providers.find((p) => p.instanceId === payload.fixer) : undefined;
-    const fixerChoice: ModelChoice | undefined = explicit
-      ? { instanceId: explicit.instanceId, driver: explicit.driver, model: explicit.ranks[strict ? "frontier" : "junior"] || explicit.ranks.frontier, effort: strict ? "high" : "medium", rank: strict ? "frontier" : "junior" }
-      : undefined;
 
     const outcome = yield* runReviewAndLand({
       project: payload.project,
@@ -1025,8 +1187,7 @@ workflow(
       options: discovery.options,
       usageSummary: discovery.usageSummary,
       headline: discovery.headline,
-      builderDriver: fixerChoice?.driver ?? "",
-      fixerChoice,
+      builderDriver: "",
     });
 
     return { pr: payload.pr, prUrl: prInfo.url, ...outcome };

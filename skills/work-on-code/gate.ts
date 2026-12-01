@@ -4,7 +4,33 @@
 // stdin and refuses (exit 2, the reason on stderr) a plan with no debt plan section, a merge whose PR carries no
 // passing debt verdict of its current head, and a push of code to a repository's default branch (a data-only
 // push, a job's report or log, goes through). Every other call passes untouched. The proof trusts its publisher. Anyone with that token can script a status.
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+
+/** Identifies which host app invoked work-on-code, for cross-app telemetry in work-on-code-runs.jsonl. */
+export function detectApp(env: Record<string, string | undefined> = process.env): string {
+  if (env.WOC_APP) return env.WOC_APP;
+  if (env.T3_WORKFLOW_RUN_ID || env.T3_THREAD_ID || env.T3CODE_HOME) return "t3";
+  if (env.ANTIGRAVITY_AGENT || env.ANTIGRAVITY_CONVERSATION_ID || env.AGY_SESSION_ID) return "antigravity";
+  if (env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT || env.CLAUDE_PROJECT_DIR) return "claude-code";
+  if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_CI) return "codex";
+  if (env.OPENCODE || env.OPENCODE_SESSION_ID) return "opencode";
+  if (env.PI_CODING_AGENT_DIR || env.PI_SESSION) return "pi";
+  return "shell";
+}
+
+/** Appends one owner-only JSONL telemetry record to ~/.agents/work-on-code-runs.jsonl (best effort). */
+export function logRun(entry: Record<string, unknown>) {
+  try {
+    const dir = join(homedir(), ".agents");
+    const log = join(dir, "work-on-code-runs.jsonl");
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(log, "", { mode: 0o600 });
+    chmodSync(log, 0o600);
+    appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), app: detectApp(), ...entry })}\n`);
+  } catch {}
+}
 
 /** A command's output, or null when it fails or cannot start (e.g. a folder an earlier part of the command creates). */
 export const run = (cwd: string, cmd: string[]) => {
@@ -30,6 +56,7 @@ export function gh(cwd: string, args: string[], retry = !import.meta.main): stri
 
 /** A refusal: why, and what to do instead. */
 function deny(why: string): never {
+  logRun({ event: "gate", outcome: "denied", cwd: process.cwd(), why });
   console.error(`work-on-code gate: ${why}`);
   process.exit(2);
 }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { carries, commands, isData } from "./gate";
+import { carries, commands, detectApp, isData } from "./gate";
 import { touched } from "./pr-status";
 
 // The gate on throwaway repos: an origin whose default branch is main, a clone on main and one on a feature branch.
@@ -10,8 +10,9 @@ import { touched } from "./pr-status";
 
 const GATE = join(import.meta.dir, "gate.ts");
 const root = mkdtempSync(join(tmpdir(), "work-on-code-gate-"));
+const testHome = mkdtempSync(join(root, "test-home-"));
 const sh = (cwd: string, cmd: string) => {
-  const p = Bun.spawnSync(["sh", "-c", cmd], { cwd, env: { HOME: process.env.HOME, PATH: process.env.PATH } });
+  const p = Bun.spawnSync(["sh", "-c", cmd], { cwd, env: { HOME: testHome, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" } });
   if (p.exitCode !== 0) {
     throw new Error(`${cmd}: ${p.stderr}`);
   }
@@ -32,7 +33,10 @@ function run(input: object) {
   return refusal(input).exitCode;
 }
 function refusal(input: object) {
-  return Bun.spawnSync(["bun", GATE], { stdin: new TextEncoder().encode(JSON.stringify(input)) });
+  return Bun.spawnSync(["bun", GATE], {
+    env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" },
+    stdin: new TextEncoder().encode(JSON.stringify(input)),
+  });
 }
 
 test("pushes to the default branch are refused, however they are written", () => {
@@ -477,11 +481,18 @@ cat "${report}"
 `, { mode: 0o755 });
   writeFileSync(join(bin, "claude"), `#!/usr/bin/env bun
 const args = process.argv.slice(2);
-if (args.includes("--effort") || args[args.indexOf("--model") + 1] !== "opus") process.exit(2);
+const model = args[args.indexOf("--model") + 1];
+if (args.includes("--effort") || !args.includes("--verbose") || args[args.indexOf("--output-format") + 1] !== "stream-json") process.exit(2);
 const stop = JSON.parse(args[args.indexOf("--settings") + 1]).hooks.Stop[0].hooks[0];
 const hook = Bun.spawnSync(["sh", "-c", stop.command], { env: { ...process.env, CLAUDE_EFFORT: "medium" } });
 if (hook.exitCode !== 0) process.exit(2);
-console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", modelUsage: { "claude-opus-5-5": {} } }));
+console.log(JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { model: "claude-opus-5-5" } }));
+if (model === "switched") {
+  console.log(JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { model: "claude-sonnet-5-5" } }));
+} else {
+  console.log(JSON.stringify({ type: "assistant", parent_tool_use_id: "toolu_1", message: { model: "claude-haiku-5-5" } }));
+}
+console.log(JSON.stringify({ type: "result", is_error: false, result: "Verdict: no debt added", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20 }, modelUsage: { "claude-opus-5-5": {}, "claude-haiku-5-5": {} } }));
 `, { mode: 0o755 });
   const agySeen = join(root, "agy-seen");
   writeFileSync(join(bin, "agy"), `#!/usr/bin/env bun
@@ -510,8 +521,12 @@ console.log(JSON.stringify({ event: "result", result: { status: model === "fail-
   expect(readFileSync(posted, "utf8")).toContain("state=success");
   expect(readFileSync(posted, "utf8")).toContain(`debt reduced | gpt-review high | main@${base}`);
   expect(readFileSync(args, "utf8")).toContain("read-only");
-  expect(review(head, "claude", "opus").exitCode).toBe(0);
+  expect(review(head, "claude", "opus", [], { WOC_APP: "antigravity" }).exitCode).toBe(0);
   expect(readFileSync(posted, "utf8")).toContain(`no debt added | claude-opus-5-5 medium | main@${base}`);
+  expect(JSON.parse(readFileSync(runLog, "utf8").trim().split("\n").at(-1)!)).toMatchObject({
+    event: "review", app: "antigravity", outcome: "ok", verdict: "no debt added",
+    model: "claude-opus-5-5", tokens: { input: 10, output: 5, cacheRead: 20 },
+  });
   expect(review(head, "agy", "gemini-4-neon", ["high"], { LEAKED_SECRET: "secret" }).exitCode).toBe(0);
   expect(JSON.parse(readFileSync(agySeen, "utf8")).hasPrompt).toBe(true);
   expect(readFileSync(posted, "utf8")).toContain(`debt reduced | gemini-4-neon high | main@${base}`);
@@ -867,4 +882,64 @@ cat "${fakeReport}"
       COMPARE: JSON.stringify({ commits: chain(fixedSha, reviewedSha), files: manyFiles }),
     }).exitCode,
   ).toBe(2);
+}, 30_000);
+
+test("detectApp identifies host apps from env without false positives", () => {
+  expect(detectApp({ WOC_APP: "custom" })).toBe("custom");
+  expect(detectApp({ T3_WORKFLOW_RUN_ID: "run-1" })).toBe("t3");
+  expect(detectApp({ ANTIGRAVITY_AGENT: "1", CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" })).toBe("antigravity");
+  expect(detectApp({ CLAUDECODE: "1" })).toBe("claude-code");
+  expect(detectApp({ CODEX_THREAD_ID: "th-1" })).toBe("codex");
+  expect(detectApp({ OPENCODE: "1" })).toBe("opencode");
+  expect(detectApp({ PI_SESSION: "1" })).toBe("pi");
+  expect(detectApp({})).toBe("shell");
+});
+
+test("review.ts Claude stream-json handles multi-key modelUsage and rejects primary model switch", () => {
+  const c = (cwd: string, cmd: string) => sh(cwd, `git -c user.name=t -c user.email=t@t ${cmd}`);
+  sh(root, "git clone -q origin.git claude-stream-repo");
+  const dir = join(root, "claude-stream-repo");
+  const sha = (ref: string) => Bun.spawnSync(["git", "rev-parse", ref], { cwd: dir }).stdout.toString().trim();
+  const base = sha("HEAD");
+  sh(dir, "git checkout -q -b feat-claude-stream && echo x >> shared.ts && git add shared.ts");
+  c(dir, "commit -q -m change");
+  const head = sha("HEAD");
+  const posted = join(root, "posted-claude-stream");
+  const fakeBin = mkdtempSync(join(root, "claude-stream-bin-"));
+  writeFileSync(join(fakeBin, "claude"), `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const model = args[args.indexOf("--model") + 1];
+if (!args.includes("--verbose") || args[args.indexOf("--output-format") + 1] !== "stream-json") process.exit(2);
+const stop = JSON.parse(args[args.indexOf("--settings") + 1]).hooks.Stop[0].hooks[0];
+const hook = Bun.spawnSync(["sh", "-c", stop.command], { env: { ...process.env, CLAUDE_EFFORT: "medium" } });
+if (hook.exitCode !== 0) process.exit(2);
+console.log(JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { model: "claude-opus-5-5" } }));
+if (model === "switched") {
+  console.log(JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { model: "claude-sonnet-5-5" } }));
+} else {
+  console.log(JSON.stringify({ type: "assistant", parent_tool_use_id: "toolu_1", message: { model: "claude-haiku-5-5" } }));
+}
+console.log(JSON.stringify({ type: "result", is_error: false, result: "Verdict: no debt added", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20 }, modelUsage: { "claude-opus-5-5": {}, "claude-haiku-5-5": {} } }));
+`, { mode: 0o755 });
+  const runClaude = (model: string, app: string) => Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "7", "--strict", "claude", model], {
+    cwd: root,
+    env: {
+      ...fakeGh({ PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }), POSTED: posted, WOC_APP: app }),
+      PATH: `${fakeBin}:${bin}:${process.env.PATH}`,
+    },
+  });
+  expect(runClaude("opus", "antigravity").exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`no debt added | claude-opus-5-5 medium | main@${base}`);
+  expect(JSON.parse(readFileSync(runLog, "utf8").trim().split("\n").at(-1)!)).toMatchObject({
+    event: "review", app: "antigravity", outcome: "ok", verdict: "no debt added",
+    model: "claude-opus-5-5", tokens: { input: 10, output: 5, cacheRead: 20 },
+  });
+  unlinkSync(posted);
+  const bad = runClaude("switched", "t3");
+  expect(bad.exitCode).not.toBe(0);
+  expect(bad.stderr.toString()).toContain("cannot identify a single successful Claude review model");
+  expect(existsSync(posted)).toBe(false);
+  expect(JSON.parse(readFileSync(runLog, "utf8").trim().split("\n").at(-1)!)).toMatchObject({
+    event: "review", app: "t3", outcome: "error",
+  });
 }, 30_000);
