@@ -712,3 +712,98 @@ test("a branch merges its base only on a conflict; the default branch pulls free
   sh(feat, "git fetch -q");
   expect(gate(feat, "git merge origin/main")).toBe(0); // a real conflict
 });
+
+test("review.ts small-fix skips the LLM confirm on a small tested fix, and gate accepts it under a policy", () => {
+  const c = (cwd: string, cmd: string) => sh(cwd, `git -c user.name=t -c user.email=t@t ${cmd}`);
+  sh(root, "git clone -q origin.git sf-repo");
+  const dir = join(root, "sf-repo");
+  const sha = (ref: string) => Bun.spawnSync(["git", "rev-parse", ref], { cwd: dir }).stdout.toString().trim();
+  const base = sha("HEAD");
+  sh(dir, "git checkout -q -b pr && echo 'export const a = 1;' > app.ts && git add app.ts");
+  c(dir, "commit -q -m feat");
+  const fullSha = sha("HEAD");
+  const posted = join(root, "sf-posted");
+  const policy = JSON.stringify({ reviewer: { models: ["gpt-review"], effort: "medium" } });
+  const policyTree = JSON.stringify({ truncated: false, tree: [{ path: ".work-on-code.json", mode: "100644" }] });
+  const failedFull = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:00:00Z",
+    id: 1,
+  };
+  const runSf = (head: string, extra: Record<string, string> = {}, fullStatus = failedFull) =>
+    Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "9", "small-fix"], {
+      cwd: root,
+      env: fakeGh({
+        PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }),
+        POSTED: posted,
+        REVIEWED: fullSha,
+        STATUSES: JSON.stringify([[fullStatus]]),
+        TREE: policyTree,
+        POLICY: policy,
+        COMPARE: JSON.stringify({ commits: chain(head, fullSha), files: [{ filename: "app.ts" }] }),
+        ...extra,
+      }),
+    });
+
+  // Small 1-line fix: refused until check-passed (or SMALL_FIX_TESTED=1) verifies tests passed.
+  sh(dir, "echo 'export const a = 2;' > app.ts && git add app.ts");
+  c(dir, "commit -q -m fix");
+  const fixed = sha("HEAD");
+  expect(runSf(fixed).stderr.toString()).toContain("passing check");
+  expect(existsSync(posted)).toBe(false);
+
+  // With check-passed matching HEAD^{tree}, small-fix succeeds with zero LLM run and posts the confirm status.
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  const ok = runSf(fixed);
+  expect(ok.exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`confirm no debt added | small-fix none | main@${base}`);
+  unlinkSync(posted);
+
+  // Gate accepts the small-fix confirm when the full review behind it meets the repo policy.
+  const sfStatus = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "success",
+    description: `confirm no debt added | small-fix none | main@${base}`,
+    created_at: "2026-12-01T00:01:00Z",
+    id: 2,
+  };
+  const mergeEnv = fakeGh({
+    PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: fixed }),
+    REVIEWED: fixed,
+    FULL: fullSha,
+    STATUSES: JSON.stringify([[sfStatus]]),
+    FULL_STATUSES: JSON.stringify([[{ ...failedFull, state: "failure" }]]),
+    TREE: policyTree,
+    POLICY: policy,
+    COMPARE: JSON.stringify({ commits: chain(fixed, fullSha), files: [{ filename: "app.ts" }], behind_by: 0 }),
+  });
+  expect(
+    Bun.spawnSync(["bun", GATE], {
+      env: mergeEnv,
+      stdin: new TextEncoder().encode(JSON.stringify({ cwd: dir, tool_input: { command: `gh pr merge 9 --match-head-commit ${fixed}` } })),
+    }).exitCode,
+  ).toBe(0);
+
+  // Refuses a small-fix whose full review fell below policy.
+  const weakFull = { ...failedFull, description: `rework needed | gpt-other low | main@${base}` };
+  expect(runSf(fixed, {}, weakFull).stderr.toString()).toContain("reviewer policy");
+
+  // Refuses a newly added code file.
+  sh(dir, "echo 'export const b = 1;' > extra.ts && git add extra.ts");
+  c(dir, "commit -q -m add-file");
+  const withNew = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(runSf(withNew, { COMPARE: JSON.stringify({ commits: chain(withNew, fixed, fullSha), files: [{ filename: "app.ts" }, { filename: "extra.ts" }] }) }).stderr.toString()).toContain("newly added code files");
+
+  // Refuses a fix exceeding the line limit.
+  sh(dir, `git reset -q --hard ${fullSha}`);
+  sh(dir, "seq 1 45 | sed 's/^/export const v/' | sed 's/$/ = 1;/' > app.ts && git add app.ts");
+  c(dir, "commit -q -m big-fix");
+  const big = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(runSf(big).stderr.toString()).toContain("limit 40");
+}, 30_000);

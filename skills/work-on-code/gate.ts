@@ -270,6 +270,7 @@ export function reportVerdict(report: string) {
 /** Whether a review's model and effort meet a repo's reviewer policy (no policy: any review does). */
 export const meets = (policy: Policy | undefined, r: { model: string; effort: string }) =>
   !policy || (policy.models.includes(r.model) && EFFORTS.indexOf(r.effort) >= EFFORTS.indexOf(policy.effort));
+export const SMALL_FIX_MODEL = "small-fix";
 
 type Policy = { models: string[]; effort: string; publishers?: string[] };
 type Status = { context: string; creator: { login: string }; state: string; description: string; created_at: string; id: number };
@@ -323,10 +324,12 @@ export function proofOf(dir: string, pr: Pr) {
     if (!VERDICTS.includes(verdict) || !EFFORTS.includes(effort)) throw new Error("unknown verdict or effort");
     const review: Review = { reviewed, verdict, model, effort, baseRef, baseSha, state: status.state, kind: kind?.trim() as Review["kind"] };
     // A confirm (or a land review of a conflict resolution) saw only what changed since the nearest full review behind
-    // it: both make the proof. Below the policy it proves nothing and uses no round: it is skipped. A land review never
-    // uses a round.
+    // it: both make the proof. Below the policy it proves nothing and uses no round: it is skipped. A deterministic
+    // small-fix confirm (verified by review.ts) carries when the full review behind it meets the policy. A land review
+    // never uses a round.
     if (review.kind) {
-      if (!meets(policy, review)) continue;
+      const smallFix = review.kind === "confirm" && review.model === SMALL_FIX_MODEL && review.effort === "none";
+      if (!smallFix && !meets(policy, review)) continue;
       nearestConfirm ??= review;
       if (review.kind === "confirm") confirms += trusted.filter(s => s.description.startsWith("confirm ")).length; // reruns count too
       continue;
