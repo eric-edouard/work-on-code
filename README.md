@@ -1,19 +1,19 @@
 # golden-rule
 
 One lean, single-thread-first agent skill for production code under one rule: **every change leaves less technical debt
-than before.** Bypassed automatically by AI judgment for POCs, throwaway spikes, or prototypes (no `.poc` marker needed).
+than before.** Bypassed by AI judgment for POCs, throwaway spikes, or prototypes (no `.poc` file needed).
 
-Two tracks: **Default** (one warm thread, 1-line plan, single fresh advisory review, no confirm loop) and **Strict**
-(money/payments, auth/trust boundaries, external sends, migrations/deletes, or repo `.work-on-code.json` policy: full
-plan + plan review + hard-blocking verdict + bounded confirm). Includes unified cross-app telemetry
-(`~/.agents/work-on-code-runs.jsonl` + `audit.py`) and standard `Agent-Model` git trailers.
+- **Single-thread-first:** one warm thread owns read → plan → build → fix.
+- **Native independent review:** one fresh native subagent (zero implementation context) checks the diff against
+  `architecture.md` and `verdict-review.md`, outputting **`Verdict: debt reduced`** or **`Verdict: debt added`** +
+  concrete bugs to fix now and remaining debt to track as GitHub `debt` issues.
+- **Zero gating hooks, zero review scripts, zero confirm loops:** deterministic checks (`bun run check`, `bun test`,
+  CI) are the hard gate.
+- **Cross-app telemetry:** `log.ts` appends owner-only JSONL to `~/.agents/work-on-code-runs.jsonl` with auto-detected
+  host app; `audit.py` summarizes bottlenecks and debt verdicts.
 
 ```bash
 npx skills add eric-edouard/work-on-code -g
 ```
 
-Works with Claude Code, Codex, Antigravity, OpenCode, Pi, and other agents the [skills CLI](https://skills.sh) supports.
-
-`skills/golden-rule/SKILL.md` is the playbook; the files beside it are read only by the agent that needs them (reviewer
-prompts, the architecture questions, the gate). The optional gate hook and repo-level reviewer policy
-(`.work-on-code.json`) are described in [`gate.md`](skills/golden-rule/gate.md). Tests: `bun test`.
+Tests: `bun test`.

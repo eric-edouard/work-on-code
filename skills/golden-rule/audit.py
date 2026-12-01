@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Where the past days' coding time, tokens, and bottlenecks went across every app
-# (from Claude transcripts and the unified ~/.agents/work-on-code-runs.jsonl log).
+# Where the past days' coding time, tokens, and debt verdicts went across every app
+# (from Claude transcripts and ~/.agents/work-on-code-runs.jsonl).
 #   python3 -I audit.py [days=8] [project-substring]
 import glob, json, os, re, sys, time, statistics as st
 from collections import Counter, defaultdict
@@ -10,11 +10,8 @@ from multiprocessing import Pool
 DAYS = float(sys.argv[1]) if len(sys.argv) > 1 else 8
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 CUT = time.time() - DAYS * 86400
-CATS = [("review.ts", r"review\.ts\b"), ("land.ts / lock", r"land(\.ts|-lock\.sh)"), ("codex exec", r"\bcodex\s+exec\b"),
-        ("agy", r"(?:^|[;&|]\s*)agy\b"),
-        ("git push (pre-push check)", r"\bgit\s+push\b"), ("check", r"check\.sh|bun run check"),
+CATS = [("git push (pre-push check)", r"\bgit\s+push\b"), ("check", r"check\.sh|bun run check"),
         ("tests", r"bun test|vitest|jest|pytest"), ("wait loop", r"\bsleep\s+\d|until\b.*;\s*do"),
-        ("git merge base", r"git\s+(merge|pull)\b.*\b(origin/)?(main|master)\b"),
         ("build/simulator", r"xcodebuild|eas build|expo run|agent-device|simctl")]
 
 def ts(s):
@@ -65,7 +62,7 @@ if __name__ == "__main__":
     for k, v in sorted(tok.items(), key=lambda a: -a[1])[:8]:
         print(f"  {v / 1e9:6.2f}B  {n[k]:5d} transcripts  {k}")
     print("\nforeground tool time:")
-    for c, ds in sorted(C.items(), key=lambda a: -sum(a[1]))[:15]:
+    for c, ds in sorted(C.items(), key=lambda a: -sum(a[1]))[:12]:
         print(f"  {sum(ds) / 3600:6.1f}h  n={len(ds):5d}  median {st.median(ds):4.0f}s  {c}")
 
     log = os.path.expanduser("~/.agents/work-on-code-runs.jsonl")
@@ -80,44 +77,24 @@ if __name__ == "__main__":
     if not runs:
         sys.exit(0)
 
-    by_app = Counter(r.get("app", "unknown") for r in runs)
-    print("\nwork-on-code events by app:")
-    for app, cnt in by_app.most_common():
+    print("\ngolden-rule / orchestrate-code events by app:")
+    for app, cnt in Counter(r.get("app", "unknown") for r in runs).most_common():
         print(f"  {cnt:5d}  {app}")
 
-    reviews = [r for r in runs if r.get("event", "review") == "review"]
-    if reviews:
-        print("\nreview.ts by kind / provider / model:")
-        grouped = defaultdict(list)
-        for r in reviews:
-            grouped[(r.get("kind", "?"), r.get("provider", "?"), r.get("model", "?"))].append(r)
-        for (kind, prov, model), rs in sorted(grouped.items(), key=lambda a: -len(a[1])):
-            ds = [r["seconds"] for r in rs if isinstance(r.get("seconds"), (int, float))]
-            reworks = sum(1 for r in rs if r.get("verdict") == "rework needed")
-            errs = sum(1 for r in rs if r.get("outcome") == "error")
-            tot_tok = sum((r.get("tokens") or {}).get("input", 0) + (r.get("tokens") or {}).get("output", 0) + (r.get("tokens") or {}).get("cacheRead", 0) for r in rs)
-            tok_s = f", {tot_tok / 1e6:.1f}M tok" if tot_tok else ""
-            med = f"median {st.median(ds) / 60:.1f}m, total {sum(ds) / 3600:.1f}h" if ds else "no timing"
-            print(f"  {kind:8s} {prov}/{model}: n={len(rs)} ({med}, rework={reworks}, err={errs}{tok_s})")
+    prs = [r for r in runs if r.get("event") in ("pr", "workflow")]
+    if prs:
+        verdicts = Counter(r.get("verdict", "unknown") for r in prs)
+        issues = sum(len(r.get("issues") or []) for r in prs)
+        ds = [r["seconds"] for r in prs if isinstance(r.get("seconds"), (int, float))]
+        med = f", median {st.median(ds) / 60:.1f}m" if ds else ""
+        print(f"\nPRs / workflows: n={len(prs)}{med}, tracked debt issues={issues}")
+        for v, cnt in verdicts.most_common():
+            print(f"  {cnt:5d}  {v}")
 
-    lands = [r for r in runs if r.get("event") == "land"]
-    if lands:
-        outcomes = Counter(r.get("outcome", "?") for r in lands)
-        ds = [r["seconds"] for r in lands if isinstance(r.get("seconds"), (int, float))]
-        med = f", median {st.median(ds):.0f}s" if ds else ""
-        print(f"\nland.ts: n={len(lands)}{med} — " + ", ".join(f"{k}={v}" for k, v in outcomes.most_common()))
-
-    gates = [r for r in runs if r.get("event") == "gate"]
-    if gates:
-        bypasses = sum(1 for r in gates if r.get("outcome") == "bypassed_poc")
-        denials = [r for r in gates if r.get("outcome") != "bypassed_poc"]
-        reasons = Counter((r.get("app", "unknown"), str(r.get("why", ""))[:70]) for r in denials)
-        print(f"\ngate: denials={len(denials)}, poc_bypasses={bypasses}")
-        for (app, why), cnt in reasons.most_common(5):
-            print(f"  {cnt:4d}  [{app}] {why}")
-
-    wfs = [r for r in runs if r.get("event") == "workflow"]
-    if wfs:
-        tracks = Counter(r.get("track", "?") for r in wfs)
-        reworks = sum(r.get("reworkRounds", 0) for r in wfs)
-        print(f"\nworkflows: n={len(wfs)} (rework rounds={reworks}) — " + ", ".join(f"{k}={v}" for k, v in tracks.most_common()))
+    legacy = [r for r in runs if r.get("event", "review") == "review"]
+    if legacy:
+        print("\nlegacy review.ts runs:")
+        for kind in ("advisory", "full", "confirm", "land"):
+            ds = [r["seconds"] for r in legacy if r.get("kind") == kind and isinstance(r.get("seconds"), (int, float))]
+            if ds:
+                print(f"  {kind:8s} n={len(ds):4d}  median {st.median(ds) / 60:.1f}m  total {sum(ds) / 3600:.1f}h")
