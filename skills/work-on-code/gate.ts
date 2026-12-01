@@ -277,31 +277,40 @@ type Status = { context: string; creator: { login: string }; state: string; desc
 const names = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length > 0 && v.every(x => typeof x === "string" && x.length > 0);
 
-/** The trusted review nearest the head, or null for a docs-and-data PR. Only an absent tree entry means no policy. */
-export function proofOf(dir: string, pr: Pr) {
+/** Base policy and file classification for a PR (one source of truth for gate.ts and review.ts). */
+export function prPolicyOf(dir: string, pr: Pr) {
   const api = (endpoint: string, ...args: string[]) => gh(dir, ["api", `repos/${repoOf(pr)}/${endpoint}`, ...args]);
   const root = JSON.parse(api(`git/trees/${pr.baseRefOid}`));
   if (root.truncated !== false) throw new Error("cannot read the complete policy tree");
-  const policyPath = POLICY_FILE;
-  const file = (root.tree as { path: string; mode: string }[]).find(entry => entry.path === policyPath);
+  const file = (root.tree as { path: string; mode: string }[]).find(entry => entry.path === POLICY_FILE);
   const data = root.tree.some((entry: { path: string }) => entry.path === ".data-repo");
-  // One compare read gives both sides of every rename and each commit's parents.
   type Compare = { commits: { sha: string; parents: { sha: string }[] }[]; files?: { filename: string; previous_filename?: string }[] };
   const diff: Compare = JSON.parse(api(`compare/${pr.baseRefOid}...${pr.headRefOid}?per_page=100`));
   const paths = (diff.files ?? []).flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
   let policy: Policy | undefined;
   let design: Bun.Glob[] = [];
+  let strictGlobs: Bun.Glob[] = [];
   if (file) {
     if (!["100644", "100755"].includes(file.mode)) throw new Error("the reviewer policy must be a regular file");
-    const config = JSON.parse(api(`contents/${policyPath}?ref=${pr.baseRefOid}`, "-H", "Accept: application/vnd.github.raw+json"));
+    const config = JSON.parse(api(`contents/${POLICY_FILE}?ref=${pr.baseRefOid}`, "-H", "Accept: application/vnd.github.raw+json"));
     policy = config.reviewer;
     if (config.design !== undefined && !names(config.design)) throw new Error("invalid .work-on-code.json design globs");
+    if (config.strict !== undefined && !names(config.strict)) throw new Error("invalid .work-on-code.json strict globs");
     design = (config.design ?? []).map((g: string) => new Bun.Glob(g));
+    strictGlobs = (config.strict ?? []).map((g: string) => new Bun.Glob(g));
     if (policy ? !names(policy.models) || !EFFORTS.includes(policy.effort) || (policy.publishers !== undefined && !names(policy.publishers))
-      : config.design === undefined) throw new Error("invalid .work-on-code.json reviewer policy");
+      : config.design === undefined && config.strict === undefined) throw new Error("invalid .work-on-code.json reviewer policy");
   }
-  // Docs, data and design globs (the base branch's reviewed config) need no verdict.
-  if (paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data, design))) return null;
+  const docsOnly = Boolean(paths.length && (diff.files ?? []).length < 300 && paths.every(path => isData(path, data, design)));
+  const strictPaths = paths.filter(path => strictGlobs.some(g => g.match(path)));
+  const isStrict = Boolean(policy) || strictPaths.length > 0;
+  return { api, diff, policy, docsOnly, isStrict, strictPaths };
+}
+
+/** The trusted review nearest the head, or null for a docs-and-data PR. Only an absent tree entry means no policy. */
+export function proofOf(dir: string, pr: Pr) {
+  const { api, diff, policy, docsOnly, isStrict } = prPolicyOf(dir, pr);
+  if (docsOnly) return null;
   const publishers = policy?.publishers ?? [gh(dir, ["api", "user", "-q", ".login"])];
   // The nearest review by first-parent distance, at most MAX_WALK commits back, so the hook stays inside its timeout.
   // Only the PR's own commits: a review on its merge base belongs to another PR (a stacked PR's base).
@@ -309,7 +318,7 @@ export function proofOf(dir: string, pr: Pr) {
   function* candidates() {
     for (let sha: string | undefined = pr.headRefOid, steps = 0; sha && (!steps || parent.has(sha)) && steps < MAX_WALK; sha = parent.get(sha), steps++) yield sha;
   }
-  type Review = { reviewed: string; verdict: string; model: string; effort: string; baseRef: string; baseSha: string; state: string; kind?: "confirm" | "land" };
+  type Review = { reviewed: string; verdict: string; model: string; effort: string; baseRef: string; baseSha: string; state: string; kind?: "advisory" | "confirm" | "land" };
   let nearestConfirm: Review | undefined;
   let confirms = 0;
   for (const reviewed of candidates()) {
@@ -317,21 +326,21 @@ export function proofOf(dir: string, pr: Pr) {
     const trusted = pages.flat().filter(s => s.context === "debt-verdict" && publishers.includes(s.creator.login));
     const status = trusted.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)[0];
     if (!status) continue;
-    const fields = /^(confirm |land )?(.*?) \| (\S+) (\S+) \| (.+)@([0-9a-f]{40})$/.exec(status.description);
+    const fields = /^(advisory |confirm |land )?(.*?) \| (\S+) (\S+) \| (.+)@([0-9a-f]{40})$/.exec(status.description);
     if (!fields) throw new Error("malformed debt-verdict status");
     const [, kind, verdict = "", model = "", effort = "", baseRef = "", baseSha = ""] = fields;
     if (!VERDICTS.includes(verdict) || !EFFORTS.includes(effort)) throw new Error("unknown verdict or effort");
     const review: Review = { reviewed, verdict, model, effort, baseRef, baseSha, state: status.state, kind: kind?.trim() as Review["kind"] };
     // A confirm (or a land review of a conflict resolution) saw only what changed since the nearest full review behind
     // it: both make the proof. Below the policy it proves nothing and uses no round: it is skipped. A land review never
-    // uses a round.
-    if (review.kind) {
+    // uses a round. An advisory review is a full review for non-strict PRs.
+    if (review.kind === "confirm" || review.kind === "land") {
       if (!meets(policy, review)) continue;
       nearestConfirm ??= review;
       if (review.kind === "confirm") confirms += trusted.filter(s => s.description.startsWith("confirm ")).length; // reruns count too
       continue;
     }
-    return { ...(nearestConfirm ?? review), policy, full: review, confirms };
+    return { ...(nearestConfirm ?? review), policy, isStrict, full: review, confirms };
   }
   throw new Error(`${pr.url} has no trusted full debt-verdict status${nearestConfirm ? " behind its confirm" : ""}. Run review.ts on its pushed head.`);
 }
@@ -343,9 +352,15 @@ export function isRetargeted(proof: { baseRef: string; full: { baseRef: string }
 
 export function verdictOf(dir: string, pr: Pr, local: boolean, proof = proofOf(dir, pr)) {
   if (!proof) return { state: "success", why: "docs and data only" };
-  const { reviewed, verdict, policy, full } = proof;
-  if (proof.state !== "success" || verdict === "rework needed") return { state: "failure", why: "the latest review did not pass" };
+  const { reviewed, verdict, policy, isStrict, full } = proof;
   if (isRetargeted(proof, pr)) return { state: "pending", why: "the PR was retargeted; run review.ts again" };
+  if (full.kind === "advisory") {
+    if (isStrict) return { state: "failure", why: "strict PR requires a blocking review (--strict), not advisory" };
+    const behind = run(dir, ["gh", "api", `repos/${repoOf(pr)}/compare/${pr.baseRefOid}...${pr.headRefOid}`, "-q", ".behind_by"]);
+    if (behind !== "0") return { state: "pending", why: `cannot confirm the head is up to date with ${pr.baseRefName}; run land.ts` };
+    return { state: "success", why: `advisory (${verdict})` };
+  }
+  if (proof.state !== "success" || verdict === "rework needed") return { state: "failure", why: "the latest review did not pass" };
   // The policy binds the full review and any confirm after it: a confirm judges fixes of any size (gate.md).
   if (!meets(policy, full)) { // a confirm below the policy was already skipped by proofOf
     return { state: "failure", why: "reviewer model or effort does not meet the base policy" };

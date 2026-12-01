@@ -24,11 +24,7 @@ concept.
 
 **4. Deletion:** dead code, unused exports or options, speculative flexibility, comments that restate code.
 
-**Blocking** means only: data loss, a wrong or duplicate send, a lost or starved event, a privacy or security leak, a
-broken AGENTS.md invariant, wrong stored data. A bug, race or leak is Blocking only when an input this repo really
-gets reaches it: name that input (a caller, a command, a request). A path no caller, script or user takes (a race nothing triggers, an attacker the repo
-does not face, a misuse of a hand-run tool) is `Later`. Mark every finding `Blocking` or `Later`. `Verdict: rework needed`
-only when a Blocking item exists.
+**Blocking** means only a reachable defect inside a **high-blast-radius domain** — **money/payments, auth/trust boundaries, external sends, data loss/corruption, migrations/deletes, privacy/security leaks, or a strict path named by the repo** — triggered by a realistic production caller, command or request (name that input). Even in a strict PR, anything *outside* those blast-radius domains (UI, copy, helper layout, non-critical logic, extra test permutations when the change is tested, naming/lint rules, refactors, or hypothetical same-ms local races) is **`Later` / advisory**, NEVER `Blocking`. Mark every finding `Blocking` or `Later`. `Verdict: rework needed` only when a Blocking item exists.
 
 Report, ranked: what, where (file:line), the change, net lines. Name each problem's class and list every instance of
 it in the diff, so one round fixes them all. Separate **Do it** (clear wins, and any rule the
@@ -36,5 +32,6 @@ repo's AGENTS.md sets that the change breaks), **Rework** (architecture changes,
 and **Judgment calls**. End with plain fields, one per line. Write exactly one `Verdict:` with one value:
 `debt reduced`, `no debt added`, `debt added` or `rework needed`. Include
 `Plan: matched | drifted: <what> | none (full review)`,
-`Debt reduced:`, `Debt added:`, `Net lines: +a / −d`, `Smaller shape: none (<why>) | <reshape, size>`. Skeptical
+`Debt reduced:`, `Debt added:`, `Net lines: +a / −d`, `Smaller shape: none (<why>) | <reshape, size>`, and
+`Compound: none | <one fast lint, check or AGENTS.md rule that catches a repeated bug class found here>`. Skeptical
 and specific, no style nits. Under 800 words plus the inventory.

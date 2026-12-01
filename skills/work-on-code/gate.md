@@ -68,7 +68,15 @@ Set a policy in `.work-on-code.json` at the repo root, for example:
 ```
 
 Add `"design": ["docs/design/**"]` (globs) to name a repo's design globs: a PR changing only them, docs and data needs
-no verdict (instructions and the config itself never count). `reviewer` is then optional.
+no verdict (instructions and the config itself never count). Add `"strict": ["apps/server/src/desk/**"]` (globs) to
+mark high-risk paths that require a hard-blocking verdict + confirm loop instead of the default single-pass advisory
+review. `reviewer` is optional when `design` or `strict` is set.
+
+On non-strict PRs (no `reviewer` policy and no file matching `strict`), `review.ts` posts an **advisory** status
+(`advisory <verdict> | …`, state `success`): the builder fixes real bugs found, passes checks, and merges without a
+confirm loop (retargeting or falling behind the base still requires catching up). On strict PRs (`--strict`, a
+`reviewer` policy, or a `strict` glob match), `gate.ts` rejects `advisory` statuses and requires a passing blocking
+verdict on the head commit (or carried across clean base merges).
 
 The gate reads the base branch's policy on GitHub. An unreadable policy blocks the merge.
 It requires an exact listed model and at least the stated effort. Publishers default to the login running the gate.

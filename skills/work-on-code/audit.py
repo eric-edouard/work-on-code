@@ -73,7 +73,7 @@ if __name__ == "__main__":
         except ValueError:
             pass  # a line still being appended
     runs = [r for r in runs if ts(r["at"]) >= CUT and ONLY in r["pr"]]
-    for kind in ("full", "confirm"):
+    for kind in ("advisory", "full", "confirm"):
         ds = [r["seconds"] for r in runs if r["kind"] == kind]
         if ds:
             print(f"\nreview.ts {kind}: {len(ds)} runs, median {st.median(ds) / 60:.1f} min, total {sum(ds) / 3600:.1f}h")

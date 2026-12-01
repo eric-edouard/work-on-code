@@ -4,11 +4,7 @@ A full review judged this PR; fixes were pushed after it. You see that review's 
 alone. Judge only the fixes: this is a confirming round, not a new review. Do not edit, commit, push or comment. Read
 the changed files around each hunk, and their callers when a hunk changes behavior.
 
-Check two things: every `Blocking` item of the report is fixed by this diff, and the fixes add no Blocking problem of
-their own (bugs, edge cases, security, dead code, a new function, type, module or concept the report did not ask
-for); a bug, race or leak only with a reachable input, as the full review's Blocking bar asks. A report's Blocking
-item that names no such input counts as `Later`, not `not fixed`. Anything else you notice, in code the fixes did not touch or of `Later` weight, is a `Later` item: it never
-holds the merge and never asks for another round.
+Check two things only: every `Blocking` item of the report is fixed by this diff, and the fixes themselves do not introduce a new reachable `Blocking` defect (same bar as `verdict-review.md`). Never invent new scope beyond the report, never fail a fix for adding a small helper or type needed to resolve a Blocking item, and never fail over extra test permutations or `Later` items. A report's Blocking item that names no reachable production input counts as `Later`, not `not fixed`. Anything else you notice is `Later`: it never holds the merge and never asks for another round.
 
 Report each Blocking item as `fixed` or `not fixed` (file:line), then each Blocking problem the fixes add, then the
 `Later` items. Say `Reshaped: yes` only when the fixes rebuild the change's shape; the verdict is then
