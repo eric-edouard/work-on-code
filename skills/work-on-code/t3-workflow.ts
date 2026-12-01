@@ -42,14 +42,21 @@ const ProviderSchema = Schema.Struct({
 
 const PickOptionSchema = Schema.Struct({
   label: Schema.String,
+  mode: Schema.Literals(["normal", "fast", "ultrafast"]),
   planner: ModelChoiceSchema,
   builder: ModelChoiceSchema,
+  reviewerInstanceId: Schema.String,
+  reviewerCli: Schema.Literals(["claude", "codex"]),
+  reviewerModel: Schema.String,
+  reviewerEffort: Schema.String,
+  why: Schema.String,
 });
 
 const DiscoverySchema = Schema.Struct({
   providers: Schema.Array(ProviderSchema),
   options: Schema.Array(PickOptionSchema),
   usageSummary: Schema.Record(Schema.String, Schema.String),
+  headline: Schema.String,
 });
 
 const ReviewResultSchema = Schema.Struct({
@@ -63,8 +70,10 @@ const ReviewResultSchema = Schema.Struct({
 });
 
 const LastPicksSchema = Schema.Struct({
+  mode: Schema.Literals(["normal", "fast", "ultrafast"]),
   plannerInstanceId: Schema.String,
   builderInstanceId: Schema.String,
+  reviewerInstanceId: Schema.String,
 });
 
 const lastPicksEntry = store.entry("work-on-code/last-picks", LastPicksSchema);
@@ -237,7 +246,52 @@ function trailerInstruction(choice: ModelChoice, stepName: string): string {
   ].join("\n");
 }
 
-function discoverProviders(tier: Tier, mode: Mode, strictPath: boolean, lastPicks?: { plannerInstanceId: string; builderInstanceId: string }) {
+function pickCrossProviderReviewer(
+  providers: ProviderInfo[],
+  builderDriver: string,
+  tier: Tier,
+  mode: Mode,
+  strictPath: boolean,
+  isConfirm: boolean,
+  preferredInstanceId?: string,
+): { instanceId: string; cli: "codex" | "claude"; model: string; effort: string } {
+  const pol = stepPolicy(tier, mode, strictPath);
+  const reviewable = providers.filter((p) => (p.driver === "claudeAgent" || p.driver === "codex") && Boolean(p.ranks.frontier));
+  const preferred = preferredInstanceId ? reviewable.find((p) => p.instanceId === preferredInstanceId) : undefined;
+  // Prefer a different provider family than the builder, sorted lightest -> heaviest 24h usage.
+  const cross = reviewable.filter((p) => p.driver !== builderDriver);
+  const chosen = preferred ?? cross[0] ?? reviewable[0];
+  if (!chosen) {
+    const fallbackSlug = readCodexLiveSlugs()[1] ?? readCodexLiveSlugs()[0] ?? "";
+    if (!fallbackSlug) throw new Error("no review-capable CLI (claude or codex) available");
+    return { instanceId: "codex", cli: "codex", model: fallbackSlug, effort: isConfirm ? pol.confirmEffort : pol.verdictEffort };
+  }
+  const cli: "codex" | "claude" = chosen.driver === "claudeAgent" ? "claude" : "codex";
+  // Never burn frontier Codex (e.g. astra) unless hard + strictPath; use senior/junior rank otherwise.
+  const rank: Rank = isConfirm
+    ? "junior"
+    : tier === "hard" && strictPath
+      ? "frontier"
+      : pol.verdictRank;
+  const model = chosen.ranks[rank] || chosen.ranks.senior || chosen.ranks.frontier;
+  const effort = isConfirm ? pol.confirmEffort : pol.verdictEffort;
+  return { instanceId: chosen.instanceId, cli, model, effort };
+}
+
+function reviewerEnvFor(instanceId: string): Record<string, string> | undefined {
+  if (instanceId === "claude-overflow") {
+    const dir = join(homedir(), ".claude_overflow");
+    if (existsSync(dir)) return { CLAUDE_CONFIG_DIR: dir };
+  }
+  return undefined;
+}
+
+function discoverProviders(
+  tier: Tier,
+  mode: Mode,
+  strictPath: boolean,
+  lastPicks?: { mode: Mode; plannerInstanceId: string; builderInstanceId: string; reviewerInstanceId: string },
+) {
   const settings = readJsonSafe(join(T3_USERDATA, "settings.json"));
   const manifestWrap = readJsonSafe(join(T3_USERDATA, "model-manifest.json"));
   const manifest = (manifestWrap?.manifest ?? {}) as {
@@ -291,73 +345,92 @@ function discoverProviders(tier: Tier, mode: Mode, strictPath: boolean, lastPick
     rank,
   });
 
-  const options: PickOption[] = [];
-  const seen = new Set<string>();
-  const pushOpt = (label: string, planner: ModelChoice, builder: ModelChoice) => {
-    const key = `${planner.instanceId}/${planner.model}|${builder.instanceId}/${builder.model}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    options.push({ label, planner, builder });
-  };
+  const fresh = knownByLoad.filter((p) => p.tokens24h < 50_000_000).map((p) => `${p.displayName} (${fmtTokens(p.tokens24h)})`);
+  const heavy = knownByLoad.filter((p) => p.tokens24h >= 50_000_000).map((p) => `${p.displayName} (${fmtTokens(p.tokens24h)})`);
+  const headline = [
+    fresh.length ? `Fresh 24h: ${fresh.join(", ")}` : "",
+    heavy.length ? `Heavy 24h: ${heavy.join(", ")}` : "",
+  ].filter(Boolean).join(" · ") || "Usage summary ready";
 
+  const options: PickOption[] = [];
   const lightest = knownByLoad[0] ?? byLoad[0];
   const second = knownByLoad[1] ?? lightest;
-  if (lightest) {
-    const recPlanner = makeChoice(lightest, pol.planRank, pol.planEffort);
-    const recBuilder = makeChoice(tier === "standard" && second ? second : lightest, pol.buildRank, pol.buildEffort);
-    pushOpt(
-      `Recommended (${tier}): Plan ${recPlanner.instanceId}/${recPlanner.model || "default"} · Build ${recBuilder.instanceId}/${recBuilder.model || "default"}`,
-      recPlanner,
-      recBuilder,
-    );
+  if (lightest && second) {
+    // Proposition 1: Balanced (Recommended) — lightest fresh subscriptions + cross-provider review
+    const balPlan = makeChoice(lightest, pol.planRank, pol.planEffort);
+    const balBuild = makeChoice(tier === "standard" ? second : lightest, pol.buildRank, pol.buildEffort);
+    const balRev = pickCrossProviderReviewer(byLoad, balBuild.driver, tier, mode, strictPath, false);
+    options.push({
+      label: `1. Balanced (Recommended) — Plan ${lightest.displayName}, Build ${balBuild.instanceId === second.instanceId ? second.displayName : lightest.displayName}, Cross-review ${balRev.instanceId}/${balRev.model}`,
+      mode,
+      planner: balPlan,
+      builder: balBuild,
+      reviewerInstanceId: balRev.instanceId,
+      reviewerCli: balRev.cli,
+      reviewerModel: balRev.model,
+      reviewerEffort: balRev.effort,
+      why: `Uses your lightest subscriptions right now and reviews on a different provider (${balRev.cli}) without burning heavy quotas.`,
+    });
+
+    // Proposition 2: Fast & Light — fast mode, skips separate plan step, fast builder + cross-provider junior review
+    const fastBuildProv = second.driver === "antigravity" || second.tokens24h <= lightest.tokens24h ? second : lightest;
+    const fastPlan = makeChoice(fastBuildProv, "junior", "medium");
+    const fastBuild = makeChoice(fastBuildProv, "junior", "medium");
+    const fastRev = pickCrossProviderReviewer(byLoad, fastBuild.driver, tier, "fast", strictPath, false);
+    options.push({
+      label: `2. Fast & Light — Skip plan step, Build ${fastBuildProv.displayName} (${fastBuild.model}), Cross-review ${fastRev.instanceId}/${fastRev.model}`,
+      mode: "fast",
+      planner: fastPlan,
+      builder: fastBuild,
+      reviewerInstanceId: fastRev.instanceId,
+      reviewerCli: fastRev.cli,
+      reviewerModel: fastRev.model,
+      reviewerEffort: fastRev.effort,
+      why: "Fastest path for straightforward work: fast mode, fast/junior model, small-fix confirm skip, cross-provider check.",
+    });
+
+    // Proposition 3: Careful / Max Quality — strongest frontier model on lightest provider + cross-provider senior review
+    const maxPlan = makeChoice(lightest, "frontier", "high");
+    const maxBuild = makeChoice(lightest, "frontier", "high");
+    const maxRev = pickCrossProviderReviewer(byLoad, maxBuild.driver, "hard", "normal", strictPath, false);
+    options.push({
+      label: `3. Careful / Max Quality — Plan & Build ${lightest.displayName} (${maxBuild.model}), Cross-review ${maxRev.instanceId}/${maxRev.model}`,
+      mode: "normal",
+      planner: maxPlan,
+      builder: maxBuild,
+      reviewerInstanceId: maxRev.instanceId,
+      reviewerCli: maxRev.cli,
+      reviewerModel: maxRev.model,
+      reviewerEffort: maxRev.effort,
+      why: "Highest rigor for risky or architectural changes: frontier planning & coding, independent cross-provider review.",
+    });
   }
 
   if (lastPicks) {
     const lp = providers.find((p) => p.instanceId === lastPicks.plannerInstanceId);
     const lb = providers.find((p) => p.instanceId === lastPicks.builderInstanceId);
     if (lp && lb) {
-      pushOpt(
-        `Last used: Plan ${lp.displayName} · Build ${lb.displayName}`,
-        makeChoice(lp, pol.planRank, pol.planEffort),
-        makeChoice(lb, pol.buildRank, pol.buildEffort),
-      );
+      const lRev = pickCrossProviderReviewer(byLoad, lb.driver, tier, lastPicks.mode, strictPath, false, lastPicks.reviewerInstanceId);
+      options.push({
+        label: `Last used (${lastPicks.mode}) — Plan ${lp.displayName}, Build ${lb.displayName}, Review ${lRev.instanceId}/${lRev.model}`,
+        mode: lastPicks.mode,
+        planner: makeChoice(lp, pol.planRank, pol.planEffort),
+        builder: makeChoice(lb, pol.buildRank, pol.buildEffort),
+        reviewerInstanceId: lRev.instanceId,
+        reviewerCli: lRev.cli,
+        reviewerModel: lRev.model,
+        reviewerEffort: lRev.effort,
+        why: "Repeats your last chosen setup.",
+      });
     }
-  }
-
-  for (const p of byLoad) {
-    const pc = makeChoice(p, pol.planRank, pol.planEffort);
-    const bc = makeChoice(p, pol.buildRank, pol.buildEffort);
-    pushOpt(`${p.displayName} (${fmtTokens(p.tokens24h)}/24h · ${bc.model || "default"})`, pc, bc);
   }
 
   const usageSummary: Record<string, string> = {};
   for (const p of byLoad) {
-    usageSummary[p.displayName] = `24h: ${fmtTokens(p.tokens24h)}, 7d: ${fmtTokens(p.tokens7d)} | frontier=${p.ranks.frontier || "default"}, junior=${p.ranks.junior || "default"}`;
+    usageSummary[p.displayName] = `24h: ${fmtTokens(p.tokens24h)}, 7d: ${fmtTokens(p.tokens7d)} | frontier=${p.ranks.frontier || "default"}, senior=${p.ranks.senior || "default"}, junior=${p.ranks.junior || "default"}`;
   }
 
-  return { providers: byLoad, options, usageSummary };
-}
-
-function resolveVerdictCli(
-  providers: ProviderInfo[],
-  tier: Tier,
-  mode: Mode,
-  strictPath: boolean,
-  isConfirm: boolean,
-): { cli: "codex" | "claude"; model: string; effort: string } {
-  const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank; effort?: string }> | null;
-  const pol = stepPolicy(tier, mode, strictPath);
-  const rank: Rank = isConfirm ? "junior" : pol.verdictRank;
-  const pick = picks?.[rank];
-  const cli: "codex" | "claude" = pick?.cli === "claude" ? "claude" : "codex";
-  const targetRank: Rank = pick?.as ?? rank;
-  const driver = cli === "claude" ? "claudeAgent" : "codex";
-  const prov = providers.find((p) => p.driver === driver);
-  const model = prov?.ranks[targetRank] || prov?.ranks.frontier || (cli === "codex" ? (readCodexLiveSlugs()[0] ?? "") : "");
-  if (!model) throw new Error(`cannot resolve a live ${cli} model for verdict; check T3 model-manifest.json or ${cli} login`);
-  const baseEffort = isConfirm ? pol.confirmEffort : pol.verdictEffort;
-  const effort = !isConfirm && tier === "hard" && strictPath ? "high" : (pick?.effort ?? baseEffort);
-  return { cli, model, effort };
+  return { providers: byLoad, options, usageSummary, headline };
 }
 
 function readLatestPostedReviewer(prUrl: string, fallback: string): string {
@@ -494,6 +567,9 @@ function* runVerdictAndLand(ctx: {
   providers: ProviderInfo[];
   options: PickOption[];
   usageSummary: Record<string, string>;
+  headline: string;
+  builderDriver: string;
+  reviewerInstanceId?: string;
   fixerChoice?: ModelChoice;
   existingThreadId?: string;
 }) {
@@ -502,12 +578,13 @@ function* runVerdictAndLand(ctx: {
     { returns: ReviewResultSchema },
     Effect.sync(() => {
       const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-      const rev = resolveVerdictCli(ctx.providers, ctx.tier, ctx.mode, ctx.strictPath, false);
+      const rev = pickCrossProviderReviewer(ctx.providers, ctx.builderDriver, ctx.tier, ctx.mode, ctx.strictPath, false, ctx.reviewerInstanceId);
       return runReviewScript(
         [ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort],
         meta.url,
-        `${rev.cli}/${rev.model} (effort: ${rev.effort})`,
+        `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`,
         meta.headSha,
+        reviewerEnvFor(rev.instanceId),
       );
     }),
   );
@@ -520,9 +597,14 @@ function* runVerdictAndLand(ctx: {
 
   if (!latest.passed && !fixerChoice) {
     const pick = yield* ask("pick-fixer", {
-      title: `PR #${ctx.prNumber} needs fixes — pick fixer provider`,
+      title: `PR #${ctx.prNumber} needs fixes — choose setup (${ctx.headline})`,
       choices: ctx.options.map((o) => o.label),
-      data: { prUrl: ctx.prUrl, usageByProvider: ctx.usageSummary, report: latest.report },
+      data: {
+        prUrl: ctx.prUrl,
+        usageByProvider: ctx.usageSummary,
+        propositions: ctx.options.map((o) => ({ option: o.label, why: o.why })),
+        report: latest.report,
+      },
       timeout: "2 days",
     });
     if (Option.isNone(pick)) return yield* stop("fixer selection timed out");
@@ -564,12 +646,13 @@ function* runVerdictAndLand(ctx: {
         const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
         const sf = trySmallFixScript(ctx.worktreePath, ctx.prNumber, meta.url, meta.headSha);
         if (sf?.passed) return sf;
-        const rev = resolveVerdictCli(ctx.providers, ctx.tier, ctx.mode, ctx.strictPath, true);
+        const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, ctx.tier, ctx.mode, ctx.strictPath, true, ctx.reviewerInstanceId);
         return runReviewScript(
           [ctx.worktreePath, String(ctx.prNumber), "confirm", rev.cli, rev.model, rev.effort],
           meta.url,
-          `${rev.cli}/${rev.model} (effort: ${rev.effort})`,
+          `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`,
           meta.headSha,
+          reviewerEnvFor(rev.instanceId),
         );
       }),
     );
@@ -583,13 +666,13 @@ function* runVerdictAndLand(ctx: {
         { returns: ReviewResultSchema },
         Effect.sync(() => {
           const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-          const rev = resolveVerdictCli(ctx.providers, ctx.tier, ctx.mode, ctx.strictPath, false);
+          const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, ctx.tier, ctx.mode, ctx.strictPath, false, ctx.reviewerInstanceId);
           return runReviewScript(
             [ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort],
             meta.url,
-            `${rev.cli}/${rev.model} (effort: ${rev.effort})`,
+            `${rev.instanceId}/${rev.model} (effort: ${rev.effort})`,
             meta.headSha,
-            { REVIEW_FULL_AGAIN: "confirm said Reshaped: yes" },
+            { ...reviewerEnvFor(rev.instanceId), REVIEW_FULL_AGAIN: "confirm said Reshaped: yes" },
           );
         }),
       );
@@ -697,35 +780,51 @@ workflow(
     const pol = stepPolicy(tier, mode, strictPath);
     const explicitPlanner = payload.planner ? discovery.providers.find((p) => p.instanceId === payload.planner) : undefined;
     const explicitBuilder = payload.builder ? discovery.providers.find((p) => p.instanceId === payload.builder) : undefined;
+    let activeMode: Mode = mode;
     let plannerChoice: ModelChoice;
     let builderChoice: ModelChoice;
+    let reviewerInstanceId: string | undefined;
 
     if (explicitPlanner && explicitBuilder) {
       plannerChoice = { instanceId: explicitPlanner.instanceId, driver: explicitPlanner.driver, model: explicitPlanner.ranks[pol.planRank] || explicitPlanner.ranks.frontier, effort: pol.planEffort, rank: pol.planRank };
       builderChoice = { instanceId: explicitBuilder.instanceId, driver: explicitBuilder.driver, model: explicitBuilder.ranks[pol.buildRank] || explicitBuilder.ranks.frontier, effort: pol.buildEffort, rank: pol.buildRank };
+      reviewerInstanceId = pickCrossProviderReviewer(discovery.providers, builderChoice.driver, tier, activeMode, strictPath, false).instanceId;
     } else {
-      const pick = yield* ask("pick-models", {
-        title: `Pick provider for ${tier} task (${mode} mode)`,
+      const pick = yield* ask("pick-setup", {
+        title: `How should we run "${payload.goal.slice(0, 60)}"? (${discovery.headline})`,
         choices: discovery.options.map((o) => o.label),
-        data: { goal: payload.goal, tier, mode, strictPath, usageByProvider: discovery.usageSummary },
+        data: {
+          goal: payload.goal,
+          tier,
+          strictPath,
+          usageByProvider: discovery.usageSummary,
+          propositions: discovery.options.map((o) => ({ option: o.label, why: o.why })),
+        },
         timeout: "2 days",
       });
-      if (Option.isNone(pick)) return yield* stop("model selection timed out");
+      if (Option.isNone(pick)) return yield* stop("setup selection timed out");
       const chosen = discovery.options.find((o) => o.label === pick.value.choice) ?? discovery.options[0]!;
+      activeMode = chosen.mode;
       plannerChoice = chosen.planner;
       builderChoice = chosen.builder;
+      reviewerInstanceId = chosen.reviewerInstanceId;
     }
 
     yield* step(
       "save-last-picks",
       { returns: Schema.Void },
-      lastPicksEntry.set({ plannerInstanceId: plannerChoice.instanceId, builderInstanceId: builderChoice.instanceId }),
+      lastPicksEntry.set({
+        mode: activeMode,
+        plannerInstanceId: plannerChoice.instanceId,
+        builderInstanceId: builderChoice.instanceId,
+        reviewerInstanceId: reviewerInstanceId ?? "",
+      }),
     );
-    yield* tags(["work-on-code", tier, mode, `plan:${plannerChoice.instanceId}`, `build:${builderChoice.instanceId}`]);
+    yield* tags(["work-on-code", tier, activeMode, `plan:${plannerChoice.instanceId}`, `build:${builderChoice.instanceId}`]);
 
-    const ranPlan = tier !== "small" && mode === "normal";
+    const ranPlan = tier !== "small" && activeMode === "normal";
     let planSignature = "skipped";
-    let debtPlan = `Tier: ${tier}\nMode: ${mode}\nSigned: skipped (no separate plan step)`;
+    let debtPlan = `Tier: ${tier}\nMode: ${activeMode}\nSigned: skipped (no separate plan step)`;
     if (ranPlan) {
       planSignature = signLine(plannerChoice);
       const planRun = yield* agent("plan", {
@@ -801,12 +900,15 @@ workflow(
       prUrl: buildRun.value.prUrl,
       worktreePath: buildRun.value.worktreePath,
       tier,
-      mode,
+      mode: activeMode,
       strictPath,
       autoLand,
       providers: discovery.providers,
       options: discovery.options,
       usageSummary: discovery.usageSummary,
+      headline: discovery.headline,
+      builderDriver: builderChoice.driver,
+      reviewerInstanceId,
       fixerChoice: builderChoice,
       existingThreadId: buildRun.thread,
     });
@@ -884,6 +986,8 @@ workflow(
       providers: discovery.providers,
       options: discovery.options,
       usageSummary: discovery.usageSummary,
+      headline: discovery.headline,
+      builderDriver: fixerChoice?.driver ?? "",
       fixerChoice,
     });
 

@@ -67,8 +67,11 @@ async function review() {
       : ["codex", "exec", "--model", model, "-s", "read-only", "--ephemeral", "--color", "never",
          ...CODEX_ENV_FLAGS.flatMap(([key, values]) => ["-c", `${key}=${values[0]}`]), "-c", "mcp_servers={}",
          ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), "-"];
+    const childEnv: Record<string, string | undefined> = { ...process.env, REVIEW_EFFORT_FILE: effortFile };
+    // Let claude -p use the local subscription login instead of colliding with an ambient ANTHROPIC_API_KEY.
+    if (cli === "claude" && process.env.REVIEW_USE_API_KEY !== "1") delete childEnv.ANTHROPIC_API_KEY;
     const proc = Bun.spawnSync(cmd, { cwd: dir, stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, REVIEW_EFFORT_FILE: effortFile }, maxBuffer: 64 * 1024 * 1024 });
+      env: childEnv, maxBuffer: 64 * 1024 * 1024 });
     if (proc.exitCode !== 0) throw new Error(`${cli} review failed (exit ${proc.exitCode}): ${proc.stderr.toString().trim().slice(-500)}`);
     let report = proc.stdout.toString();
     let usedModel: string | undefined;
