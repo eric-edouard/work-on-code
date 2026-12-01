@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { detectApp } from "./log";
 
 test("detectApp identifies host apps without false positives", () => {
-  expect(detectApp({ WOC_APP: "custom" })).toBe("custom");
+  expect(detectApp({ GOLDEN_RULE_APP: "custom" })).toBe("custom");
+  expect(detectApp({ WOC_APP: "legacy" })).toBe("legacy");
   expect(detectApp({ T3_WORKFLOW_RUN_ID: "run-1" })).toBe("t3");
   expect(detectApp({ ANTIGRAVITY_AGENT: "1", CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1" })).toBe("antigravity");
   expect(detectApp({ CLAUDECODE: "1" })).toBe("claude-code");
@@ -21,7 +22,7 @@ test("log.ts appends owner-only 0600 JSONL record with detected app and parsed f
     ["bun", join(import.meta.dir, "log.ts"), "--event", "pr", "--pr", "https://github.com/o/r/pull/1",
      "--track", "default", "--verdict", "debt reduced", "--model", "antigravity/gemini-4-neon",
      "--net", "+10/-40", "--issues", "#12, #13", "--seconds", "45"],
-    { env: { ...process.env, HOME: home, WOC_APP: "antigravity" } },
+    { env: { ...process.env, HOME: home, GOLDEN_RULE_APP: "antigravity" } },
   );
   expect(proc.exitCode).toBe(0);
   const logFile = join(home, ".agents", "work-on-code-runs.jsonl");
@@ -38,4 +39,14 @@ test("log.ts appends owner-only 0600 JSONL record with detected app and parsed f
     issues: ["#12", "#13"],
     seconds: 45,
   });
+});
+
+test("log.ts refuses --help, empty args, shifted flags, and invalid --seconds without writing", () => {
+  const home = mkdtempSync(join(tmpdir(), "golden-rule-log-err-"));
+  const run = (args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "log.ts"), ...args], { env: { ...process.env, HOME: home } });
+  expect(run(["--help"]).exitCode).toBe(0);
+  expect(run([]).exitCode).not.toBe(0);
+  expect(run(["--flag-without-val", "--pr", "https://github.com/o/r/pull/1"]).exitCode).not.toBe(0);
+  expect(run(["--pr", "https://github.com/o/r/pull/1", "--seconds", "notanumber"]).exitCode).not.toBe(0);
+  expect(existsSync(join(home, ".agents", "work-on-code-runs.jsonl"))).toBe(false);
 });

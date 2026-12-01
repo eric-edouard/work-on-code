@@ -41,7 +41,7 @@ independent native subagent review gives honest debt signal without blocking loo
 
 ## Two tracks
 
-| | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `strict` paths) |
+| | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `{"strict": ["glob/..."]}` paths; `"design"` globs skip review) |
 |---|---|---|
 | **Plan** | 1-line `## Debt plan` (shape + deletes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` subagent |
 | **Build** | Same warm thread (sign commits with `Agent-Model` trailer) | Same warm thread (sign commits with `Agent-Model` trailer) |
@@ -88,7 +88,7 @@ Agent-Step: build | fix-1
    `Track:`, `Signed:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
    `Tracked issues:`, `Fixes after review:`, `Compound:`.
 5. **Log & merge:** append one cross-app telemetry line with
-   `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"]`,
+   `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
    merge with `gh pr merge`, and sweep merged worktrees (`worktree-sweep.sh`).
 
 ## Telemetry

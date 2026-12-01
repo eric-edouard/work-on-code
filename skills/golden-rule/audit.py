@@ -77,12 +77,11 @@ if __name__ == "__main__":
     if not runs:
         sys.exit(0)
 
-    print("\ngolden-rule / orchestrate-code events by app:")
-    for app, cnt in Counter(r.get("app", "unknown") for r in runs).most_common():
-        print(f"  {cnt:5d}  {app}")
-
     prs = [r for r in runs if r.get("event") in ("pr", "workflow")]
     if prs:
+        print("\ngolden-rule / orchestrate-code events by app:")
+        for app, cnt in Counter(r.get("app", "unknown") for r in prs).most_common():
+            print(f"  {cnt:5d}  {app}")
         verdicts = Counter(r.get("verdict", "unknown") for r in prs)
         issues = sum(len(r.get("issues") or []) for r in prs)
         ds = [r["seconds"] for r in prs if isinstance(r.get("seconds"), (int, float))]
