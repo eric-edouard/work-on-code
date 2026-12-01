@@ -749,7 +749,7 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
       }),
     });
 
-  // Small 1-line fix: refused until check-passed (or SMALL_FIX_TESTED=1) verifies tests passed.
+  // Small 1-line fix: refused until check-passed verifies tests passed on HEAD^{tree}.
   sh(dir, "echo 'export const a = 2;' > app.ts && git add app.ts");
   c(dir, "commit -q -m fix");
   const fixed = sha("HEAD");
@@ -805,6 +805,36 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
     }).stderr.toString(),
   ).toContain("already has a failed review");
   expect(existsSync(posted)).toBe(false);
+
+  // Refuses small-fix after a failed land review (requires a full review).
+  const failedLand = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `land rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:01:00Z",
+    id: 2,
+  };
+  sh(dir, "echo 'export const a = 3;' > app.ts && git add app.ts");
+  c(dir, "commit -q -m after-land");
+  const afterLand = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  expect(
+    runSf(afterLand, {
+      REVIEWED: fixed,
+      FULL: fullSha,
+      STATUSES: JSON.stringify([[failedLand]]),
+      FULL_STATUSES: JSON.stringify([[failedFull]]),
+      COMPARE: JSON.stringify({ commits: chain(afterLand, fixed, fullSha), files: [{ filename: "app.ts" }] }),
+    }).stderr.toString(),
+  ).toContain("failed land review");
+
+  // Refuses root path matching only as a substring of a nested cited path (src/app.ts != app.ts).
+  sh(dir, `git reset -q --hard ${fixed}`);
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix src/app.ts:1\nVerdict: rework needed\n");
+  expect(runSf(fixed).stderr.toString()).toContain("no exact file path");
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix app.ts:1\nVerdict: rework needed\n");
 
   // Refuses small-fix when the saved full review report is missing.
   unlinkSync(join(reportsDir, `${fullSha}.md`));

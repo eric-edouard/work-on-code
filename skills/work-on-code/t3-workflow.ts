@@ -246,6 +246,29 @@ function trailerInstruction(choice: ModelChoice, stepName: string): string {
   ].join("\n");
 }
 
+function readBaseReviewerPolicy(worktreePath?: string): { models: string[]; effort: string } | null {
+  if (!worktreePath) return null;
+  try {
+    const raw = execFileSync("git", ["show", "origin/HEAD:.work-on-code.json"], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const parsed = JSON.parse(raw) as { reviewer?: { models?: string[]; effort?: string } };
+    if (parsed.reviewer?.models?.length && parsed.reviewer.effort) {
+      return { models: parsed.reviewer.models, effort: parsed.reviewer.effort };
+    }
+  } catch {}
+  return null;
+}
+
+const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+function maxEffort(a: string, b: string): string {
+  return EFFORT_ORDER.indexOf(b) > EFFORT_ORDER.indexOf(a) ? b : a;
+}
+
 function pickCrossProviderReviewer(
   providers: ProviderInfo[],
   builderDriver: string,
@@ -254,11 +277,26 @@ function pickCrossProviderReviewer(
   strictPath: boolean,
   isConfirm: boolean,
   preferredInstanceId?: string,
+  worktreePath?: string,
 ): { instanceId: string; cli: "codex" | "claude"; model: string; effort: string } {
   const pol = stepPolicy(tier, mode, strictPath);
+  const rank: Rank = isConfirm ? "junior" : pol.verdictRank;
+  const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank; effort?: string }> | null;
+  const userPick = picks?.[rank];
+  const basePolicy = readBaseReviewerPolicy(worktreePath);
   const reviewable = providers.filter((p) => (p.driver === "claudeAgent" || p.driver === "codex") && Boolean(p.ranks.frontier));
+
+  // If the base repo mandates specific reviewer models, pick a matching enabled provider first.
+  if (basePolicy) {
+    const requiredModel = basePolicy.models[0]!;
+    const reqCli: "claude" | "codex" = requiredModel.startsWith("claude") ? "claude" : "codex";
+    const reqDriver = reqCli === "claude" ? "claudeAgent" : "codex";
+    const match = reviewable.find((p) => p.driver === reqDriver);
+    const effort = maxEffort(isConfirm ? pol.confirmEffort : pol.verdictEffort, basePolicy.effort);
+    return { instanceId: match?.instanceId ?? reqCli, cli: reqCli, model: requiredModel, effort };
+  }
+
   const preferred = preferredInstanceId ? reviewable.find((p) => p.instanceId === preferredInstanceId) : undefined;
-  // Prefer a different provider family than the builder, sorted lightest -> heaviest 24h usage.
   const cross = reviewable.filter((p) => p.driver !== builderDriver);
   const chosen = preferred ?? cross[0] ?? reviewable[0];
   if (!chosen) {
@@ -267,22 +305,20 @@ function pickCrossProviderReviewer(
     return { instanceId: "codex", cli: "codex", model: fallbackSlug, effort: isConfirm ? pol.confirmEffort : pol.verdictEffort };
   }
   const cli: "codex" | "claude" = chosen.driver === "claudeAgent" ? "claude" : "codex";
-  // Never burn frontier Codex (e.g. astra) unless hard + strictPath; use senior/junior rank otherwise.
-  const rank: Rank = isConfirm
-    ? "junior"
-    : tier === "hard" && strictPath
-      ? "frontier"
-      : pol.verdictRank;
-  const model = chosen.ranks[rank] || chosen.ranks.senior || chosen.ranks.frontier;
-  const effort = isConfirm ? pol.confirmEffort : pol.verdictEffort;
+  // Honor user's configured rank/effort pick when it targets this CLI; never exceed policy on non-hard paths.
+  const targetRank: Rank = userPick?.cli === cli && userPick.as ? userPick.as : rank;
+  const model = chosen.ranks[targetRank] || chosen.ranks.senior || chosen.ranks.frontier;
+  const policyEffort = isConfirm ? pol.confirmEffort : pol.verdictEffort;
+  const effort = userPick?.cli === cli && userPick.effort ? maxEffort(policyEffort, userPick.effort) : policyEffort;
   return { instanceId: chosen.instanceId, cli, model, effort };
 }
 
-function reviewerEnvFor(instanceId: string): Record<string, string> | undefined {
+function reviewerEnvFor(instanceId: string): Record<string, string | undefined> | undefined {
   if (instanceId === "claude-overflow") {
     const dir = join(homedir(), ".claude_overflow");
-    if (existsSync(dir)) return { CLAUDE_CONFIG_DIR: dir };
+    if (existsSync(dir)) return { CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: undefined };
   }
+  if (instanceId === "claudeAgent") return { ANTHROPIC_API_KEY: undefined };
   return undefined;
 }
 
@@ -372,21 +408,27 @@ function discoverProviders(
       why: `Uses your lightest subscriptions right now and reviews on a different provider (${balRev.cli}) without burning heavy quotas.`,
     });
 
-    // Proposition 2: Fast & Light — fast mode, skips separate plan step, fast builder + cross-provider junior review
+    // Proposition 2: Fast & Light — never offered as fast on hard + strictPath (keeps full workflow per SKILL.md)
+    const fastAllowed = !(tier === "hard" && strictPath);
+    const fastMode: Mode = fastAllowed ? "fast" : "normal";
     const fastBuildProv = second.driver === "antigravity" || second.tokens24h <= lightest.tokens24h ? second : lightest;
-    const fastPlan = makeChoice(fastBuildProv, "junior", "medium");
-    const fastBuild = makeChoice(fastBuildProv, "junior", "medium");
-    const fastRev = pickCrossProviderReviewer(byLoad, fastBuild.driver, tier, "fast", strictPath, false);
+    const fastPlan = makeChoice(fastBuildProv, fastAllowed ? "junior" : pol.planRank, fastAllowed ? "medium" : pol.planEffort);
+    const fastBuild = makeChoice(fastBuildProv, fastAllowed ? "junior" : pol.buildRank, fastAllowed ? "medium" : pol.buildEffort);
+    const fastRev = pickCrossProviderReviewer(byLoad, fastBuild.driver, tier, fastMode, strictPath, false);
     options.push({
-      label: `2. Fast & Light — Skip plan step, Build ${fastBuildProv.displayName} (${fastBuild.model}), Cross-review ${fastRev.instanceId}/${fastRev.model}`,
-      mode: "fast",
+      label: fastAllowed
+        ? `2. Fast & Light — Skip plan step, Build ${fastBuildProv.displayName} (${fastBuild.model}), Cross-review ${fastRev.instanceId}/${fastRev.model}`
+        : `2. Alternate Fresh Provider (full workflow) — Plan & Build ${fastBuildProv.displayName} (${fastBuild.model}), Cross-review ${fastRev.instanceId}/${fastRev.model}`,
+      mode: fastMode,
       planner: fastPlan,
       builder: fastBuild,
       reviewerInstanceId: fastRev.instanceId,
       reviewerCli: fastRev.cli,
       reviewerModel: fastRev.model,
       reviewerEffort: fastRev.effort,
-      why: "Fastest path for straightforward work: fast mode, fast/junior model, small-fix confirm skip, cross-provider check.",
+      why: fastAllowed
+        ? "Fastest path for straightforward work: fast mode, fast/junior model, small-fix confirm skip, cross-provider check."
+        : "Hard strict-path work cannot skip plan or downgrade builder; uses your second-lightest provider with full rigor.",
     });
 
     // Proposition 3: Careful / Max Quality — strongest frontier model on lightest provider + cross-provider senior review
@@ -465,32 +507,74 @@ function readPrMeta(worktreePath: string, prNumber: number): { url: string; head
   };
 }
 
-function runReviewScript(args: string[], prUrl: string, fallbackReviewer: string, headSha: string, extraEnv?: Record<string, string>) {
-  let out = "";
+function runReviewScript(
+  args: string[],
+  prUrl: string,
+  fallbackReviewer: string,
+  headSha: string,
+  extraEnv?: Record<string, string | undefined>,
+) {
+  let stdout = "";
+  let stderr = "";
   let exited = 0;
+  const env: Record<string, string | undefined> = { ...process.env, ...extraEnv };
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) delete env[k];
+  }
   try {
-    out = execFileSync("bun", [join(SKILL_DIR, "review.ts"), ...args], {
+    stdout = execFileSync("bun", [join(SKILL_DIR, "review.ts"), ...args], {
       cwd: homedir(),
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
       maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, ...extraEnv },
+      env: env as NodeJS.ProcessEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (e) {
     const err = e as { status?: number; stdout?: string; stderr?: string; message?: string };
     exited = err.status ?? 1;
-    out = `${err.stdout ?? ""}\n${err.stderr ?? err.message ?? ""}`.trim();
+    stdout = (err.stdout ?? "").toString();
+    stderr = (err.stderr ?? err.message ?? "").toString();
   }
-  const verdictMatch = /^Verdict:\s*(debt reduced|no debt added|debt added|rework needed)\s*$/m.exec(out);
-  if (!verdictMatch) {
-    throw new Error(`review.ts did not post a verdict (exit ${exited}): ${out.slice(-600)}`);
+  // Resume cleanly if a full review already ran on this PR head.
+  if (exited !== 0 && stderr.includes("a full review already ran on ")) {
+    const shaMatch = /a full review already ran on ([0-9a-f]{40})/.exec(stderr);
+    const prevSha = shaMatch?.[1];
+    if (prevSha && args[0]) {
+      const commonDir = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: args[0], encoding: "utf8" }).trim();
+      const reportPath = join(args[0], commonDir, "work-on-code", `${prevSha}.md`);
+      if (existsSync(reportPath)) {
+        const saved = readFileSync(reportPath, "utf8").trim();
+        const vm = /^Verdict:\s*(debt reduced|no debt added|debt added|rework needed)\s*$/m.exec(saved);
+        if (vm) {
+          const verdict = vm[1]!;
+          const compound = /^Compound:\s*(.+)$/m.exec(saved)?.[1]?.trim() ?? "none";
+          return {
+            passed: verdict !== "rework needed",
+            reshaped: false,
+            verdict,
+            compound,
+            reviewer: readLatestPostedReviewer(prUrl, fallbackReviewer),
+            headSha: prevSha,
+            report: saved,
+          };
+        }
+      }
+    }
+  }
+  // Never treat a review.ts failure (posting failure, rate limit, dirty tree) as a posted verdict.
+  if (stderr.includes("review: ")) {
+    throw new Error(`review.ts failed before/while posting (exit ${exited}): ${stderr.trim().slice(-600)}`);
+  }
+  const verdictMatch = /^Verdict:\s*(debt reduced|no debt added|debt added|rework needed)\s*$/m.exec(stdout);
+  if (!verdictMatch || (exited !== 0 && !(exited === 1 && verdictMatch[1] === "rework needed"))) {
+    throw new Error(`review.ts did not post a valid verdict (exit ${exited}): ${(stderr || stdout).slice(-600)}`);
   }
   const verdict = verdictMatch[1]!;
-  const compound = /^Compound:\s*(.+)$/m.exec(out)?.[1]?.trim() ?? "none";
-  const reshaped = /^Reshaped:\s*yes\s*$/mi.test(out);
+  const compound = /^Compound:\s*(.+)$/m.exec(stdout)?.[1]?.trim() ?? "none";
+  const reshaped = /^Reshaped:\s*yes\s*$/mi.test(stdout);
   const reviewer = readLatestPostedReviewer(prUrl, fallbackReviewer);
-  return { passed: verdict !== "rework needed", reshaped, verdict, compound, reviewer, headSha, report: out.trim() };
+  return { passed: verdict !== "rework needed", reshaped, verdict, compound, reviewer, headSha, report: stdout.trim() };
 }
 
 function trySmallFixScript(worktreePath: string, prNumber: number, prUrl: string, headSha: string) {
@@ -501,10 +585,15 @@ function trySmallFixScript(worktreePath: string, prNumber: number, prUrl: string
   }
 }
 
+function fieldOf(report: string, name: string): string {
+  return new RegExp(`^${name}:\\s*(.+)$`, "m").exec(report)?.[1]?.trim() ?? "none";
+}
+
 function writePrVerdictBody(worktreePath: string, prNumber: number, info: {
   reviewedSha: string;
   signed: string;
   verdict: string;
+  report: string;
   compound: string;
   fixesSummary: string;
 }) {
@@ -514,11 +603,21 @@ function writePrVerdictBody(worktreePath: string, prNumber: number, info: {
     `Reviewed: ${info.reviewedSha}`,
     `Signed: ${info.signed}`,
     `Verdict: ${info.verdict}`,
+    `Plan: ${fieldOf(info.report, "Plan")}`,
+    `Net lines: ${fieldOf(info.report, "Net lines")}`,
+    `Smaller shape: ${fieldOf(info.report, "Smaller shape")}`,
+    `Debt reduced: ${fieldOf(info.report, "Debt reduced")}`,
+    `Debt added: ${fieldOf(info.report, "Debt added")}`,
+    `Reworks: ${fieldOf(info.report, "Reworks")}`,
+    `Kept on purpose: ${fieldOf(info.report, "Kept on purpose")}`,
     `Fixes after review: ${info.fixesSummary || "none"}`,
     `Compound: ${info.compound || "none"}`,
   ].join("\n");
-  const stripped = meta.body.replace(/\n*## Debt verdict[\s\S]*$/m, "").trimEnd();
-  const nextBody = `${stripped}\n\n${block}\n`;
+  // Anchored replacement: replace only the ## Debt verdict section up to the next ## heading or EOF.
+  const sectionRe = /^## Debt verdict\r?\n[\s\S]*?(?=^## |(?![\s\S]))/m;
+  const nextBody = sectionRe.test(meta.body)
+    ? meta.body.replace(sectionRe, `${block}\n\n`)
+    : `${meta.body.trimEnd()}\n\n${block}\n`;
   const tmp = mkdtempSync(join(tmpdir(), "woc-pr-body-"));
   try {
     const file = join(tmp, "body.md");
@@ -534,11 +633,11 @@ function writePrVerdictBody(worktreePath: string, prNumber: number, info: {
   }
 }
 
-function runLandScript(worktreePath: string, prNumber: number): { merged: boolean; exitCode: number; output: string } {
+function runLandScript(worktreePath: string, prNumber: number, baseCheckedSha?: string): { merged: boolean; exitCode: number; output: string } {
   try {
     const out = execFileSync("bun", [join(SKILL_DIR, "land.ts"), String(prNumber)], {
       cwd: homedir(),
-      env: { ...process.env, LAND_DIR: worktreePath },
+      env: { ...process.env, LAND_DIR: worktreePath, ...(baseCheckedSha ? { LAND_BASE_CHECKED: baseCheckedSha } : {}) },
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
       stdio: ["ignore", "pipe", "pipe"],
@@ -578,7 +677,7 @@ function* runVerdictAndLand(ctx: {
     { returns: ReviewResultSchema },
     Effect.sync(() => {
       const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-      const rev = pickCrossProviderReviewer(ctx.providers, ctx.builderDriver, ctx.tier, ctx.mode, ctx.strictPath, false, ctx.reviewerInstanceId);
+      const rev = pickCrossProviderReviewer(ctx.providers, ctx.builderDriver, ctx.tier, ctx.mode, ctx.strictPath, false, ctx.reviewerInstanceId, ctx.worktreePath);
       return runReviewScript(
         [ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort],
         meta.url,
@@ -646,7 +745,7 @@ function* runVerdictAndLand(ctx: {
         const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
         const sf = trySmallFixScript(ctx.worktreePath, ctx.prNumber, meta.url, meta.headSha);
         if (sf?.passed) return sf;
-        const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, ctx.tier, ctx.mode, ctx.strictPath, true, ctx.reviewerInstanceId);
+        const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, ctx.tier, ctx.mode, ctx.strictPath, true, ctx.reviewerInstanceId, ctx.worktreePath);
         return runReviewScript(
           [ctx.worktreePath, String(ctx.prNumber), "confirm", rev.cli, rev.model, rev.effort],
           meta.url,
@@ -666,7 +765,7 @@ function* runVerdictAndLand(ctx: {
         { returns: ReviewResultSchema },
         Effect.sync(() => {
           const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
-          const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, ctx.tier, ctx.mode, ctx.strictPath, false, ctx.reviewerInstanceId);
+          const rev = pickCrossProviderReviewer(ctx.providers, fixerChoice!.driver, ctx.tier, ctx.mode, ctx.strictPath, false, ctx.reviewerInstanceId, ctx.worktreePath);
           return runReviewScript(
             [ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort],
             meta.url,
@@ -694,6 +793,19 @@ function* runVerdictAndLand(ctx: {
 
   if (!latest.passed) return yield* stop(`PR #${ctx.prNumber} did not pass after 2 confirms`);
 
+  // Guard: "debt added" cannot auto-land without tracked Reworks or Kept on purpose.
+  if (latest.verdict === "debt added" && fieldOf(latest.report, "Reworks") === "none" && fieldOf(latest.report, "Kept on purpose") === "none") {
+    const okDebt = yield* ask("confirm-debt-added", {
+      title: `PR #${ctx.prNumber} verdict is "debt added" with no tracked rework — proceed?`,
+      choices: ["Proceed & land anyway", "Stop here (I will track rework first)"],
+      data: { prUrl: ctx.prUrl, report: latest.report },
+      timeout: "2 days",
+    });
+    if (Option.isNone(okDebt) || okDebt.value.choice !== "Proceed & land anyway") {
+      return yield* stop(`stopped for untracked debt added on PR #${ctx.prNumber}`);
+    }
+  }
+
   yield* step(
     "write-verdict-body",
     { returns: Schema.Void },
@@ -702,6 +814,7 @@ function* runVerdictAndLand(ctx: {
         reviewedSha: latest.headSha,
         signed: latest.reviewer,
         verdict: latest.verdict,
+        report: latest.report,
         compound,
         fixesSummary: fixNotes.join("; ") || "none",
       }),
@@ -710,17 +823,49 @@ function* runVerdictAndLand(ctx: {
 
   let merged = false;
   let landOutput = "autoLand disabled";
+  let baseCheckedSha: string | undefined;
   if (ctx.autoLand) {
     for (let attempt = 1; !merged && attempt <= 3; attempt++) {
       const landRes = yield* step(
         `land-${attempt}`,
         { returns: Schema.Struct({ merged: Schema.Boolean, exitCode: Schema.Number, output: Schema.String }) },
-        Effect.sync(() => runLandScript(ctx.worktreePath, ctx.prNumber)),
+        Effect.sync(() => runLandScript(ctx.worktreePath, ctx.prNumber, baseCheckedSha)),
       );
       merged = landRes.merged;
       landOutput = landRes.output;
+      if (!merged && landRes.exitCode === 3) {
+        const shaMatch = /LAND_BASE_CHECKED=([0-9a-f]{40})/.exec(landRes.output);
+        const diffMatch = /git diff (\S+) --/.exec(landRes.output);
+        if (shaMatch?.[1] && diffMatch?.[1]) {
+          const baseProv = ctx.providers.find((p) => Boolean(p.ranks.junior)) ?? ctx.providers[0]!;
+          const baseModel: ModelChoice = {
+            instanceId: baseProv.instanceId,
+            driver: baseProv.driver,
+            model: baseProv.ranks.junior || baseProv.ranks.frontier,
+            effort: "medium",
+            rank: "junior",
+          };
+          const baseCheck = yield* agent(`base-review-${attempt}`, {
+            project: ctx.project,
+            interactionMode: "plan",
+            model: toAgentModel(baseModel),
+            title: `Base review PR #${ctx.prNumber} (attempt ${attempt})`,
+            brief: [
+              `Read ${join(SKILL_DIR, "base-review.md")} and follow it for PR #${ctx.prNumber} in ${ctx.worktreePath}.`,
+              `Inspect the base diff ${diffMatch[1]} on the PR's files listed below. Do not edit files.`,
+              `land.ts output:\n${landRes.output}`,
+            ].join("\n\n"),
+            returns: Schema.Struct({ clean: Schema.Boolean, summary: Schema.String }),
+            timeout: "30 minutes",
+          });
+          if (baseCheck.value.clean) {
+            baseCheckedSha = shaMatch[1];
+            continue;
+          }
+        }
+      }
       if (!merged) {
-        const why = landRes.exitCode === 3 ? "base changed PR files (base review needed)" : `land exited ${landRes.exitCode}`;
+        const why = landRes.exitCode === 3 ? "base changes touch PR files (needs manual check)" : `land exited ${landRes.exitCode}`;
         const decision = yield* ask(`land-failed-${attempt}`, {
           title: `PR #${ctx.prNumber} could not land: ${why}`,
           choices: ["Retry land", "Stop here (I will land manually)"],
@@ -877,7 +1022,7 @@ workflow(
       brief: [
         `Read ${join(SKILL_DIR, "SKILL.md")} and the repo's AGENTS.md.`,
         `Goal: ${payload.goal}`,
-        `Mode: ${mode}. Tier: ${tier}.`,
+        `Mode: ${activeMode}. Tier: ${tier}.`,
         `Debt plan:\n${debtPlan}`,
         trailerInstruction(builderChoice, "build"),
         "Implement cleanly, run relevant tests, push your branch, and open a PR whose description includes ## Debt plan (with Signed: line). Do NOT run review.ts or merge.",

@@ -49,8 +49,8 @@ async function review() {
   const prior = mode === "land" ? undefined : await refuseNeedless(dir, pr, mergeBase, reports, mode);
   if (smallFix) {
     const summary = await verifySmallFix(dir, pr, mergeBase, reports, prior);
-    console.log(summary);
     postVerdict(dir, pr, view, checkHead, "confirm", "no debt added", "deterministic", SMALL_FIX_MODEL, "none", mergeBase);
+    console.log(summary);
     return;
   }
   const prompt = mode === "land" ? await landPrompt(dir, pr, model!, effort)
@@ -67,11 +67,8 @@ async function review() {
       : ["codex", "exec", "--model", model, "-s", "read-only", "--ephemeral", "--color", "never",
          ...CODEX_ENV_FLAGS.flatMap(([key, values]) => ["-c", `${key}=${values[0]}`]), "-c", "mcp_servers={}",
          ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), "-"];
-    const childEnv: Record<string, string | undefined> = { ...process.env, REVIEW_EFFORT_FILE: effortFile };
-    // Let claude -p use the local subscription login instead of colliding with an ambient ANTHROPIC_API_KEY.
-    if (cli === "claude" && process.env.REVIEW_USE_API_KEY !== "1") delete childEnv.ANTHROPIC_API_KEY;
     const proc = Bun.spawnSync(cmd, { cwd: dir, stdin: Buffer.from(prompt), stdout: "pipe", stderr: "pipe",
-      env: childEnv, maxBuffer: 64 * 1024 * 1024 });
+      env: { ...process.env, REVIEW_EFFORT_FILE: effortFile }, maxBuffer: 64 * 1024 * 1024 });
     if (proc.exitCode !== 0) throw new Error(`${cli} review failed (exit ${proc.exitCode}): ${proc.stderr.toString().trim().slice(-500)}`);
     let report = proc.stdout.toString();
     let usedModel: string | undefined;
@@ -155,6 +152,9 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
   if (proof.state !== "failure") {
     throw new Error("the latest review already passed; no small-fix confirm is needed");
   }
+  if (proof.kind === "land") {
+    throw new Error("a failed land review requires a full review, not small-fix");
+  }
   if (proof.reviewed === pr.headRefOid) {
     throw new Error(`HEAD (${pr.headRefOid.slice(0, 8)}) already has a failed review; push a new fix commit first`);
   }
@@ -193,7 +193,9 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
     if (st === "A") addedCode.push(path);
   }
   if (addedCode.length) throw new Error(`small-fix refuses newly added code files (${addedCode.join(", ")}): run review.ts confirm`);
-  if (changedCodeFiles.length === 0 || !changedCodeFiles.some((p) => fullReport.includes(p))) {
+  const citesPath = (p: string) =>
+    new RegExp(`(?:^|[\\s\`"'(\\[])` + p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + `(?=$|[\\s\`"'):,;\\]])`, "m").test(fullReport);
+  if (changedCodeFiles.length === 0 || !changedCodeFiles.some(citesPath)) {
     throw new Error(`fix touches no exact file path named in the full review report (${changedCodeFiles.join(", ")}): run review.ts confirm`);
   }
   let changedLines = 0;
