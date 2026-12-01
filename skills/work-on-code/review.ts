@@ -50,16 +50,7 @@ async function review() {
   if (smallFix) {
     const summary = await verifySmallFix(dir, pr, mergeBase, reports, prior);
     console.log(summary);
-    checkHead();
-    const after = view();
-    if (pr.headRefOid !== after.headRefOid || pr.baseRefName !== after.baseRefName || pr.baseRefOid !== after.baseRefOid) {
-      throw new Error("PR head or base moved during review; rerun review.ts");
-    }
-    const description = `confirm no debt added | ${SMALL_FIX_MODEL} none | ${pr.baseRefName}@${mergeBase}`;
-    if (description.length > 140) throw new Error("debt-verdict status is over GitHub's 140 characters (base branch name too long)");
-    if (run(dir, ["gh", "api", `repos/${repoOf(pr)}/statuses/${pr.headRefOid}`, "-f", "context=debt-verdict",
-      "-f", "state=success", "-f", `description=${description}`]) === null) throw new Error("could not post debt-verdict status");
-    logRun(pr.url, "small-fix", "deterministic", SMALL_FIX_MODEL, "none");
+    postVerdict(dir, pr, view, checkHead, "confirm", "no debt added", "deterministic", SMALL_FIX_MODEL, "none", mergeBase);
     return;
   }
   const prompt = mode === "land" ? await landPrompt(dir, pr, model!, effort)
@@ -100,27 +91,42 @@ async function review() {
     if (!usedModel || !/^\S+$/.test(usedModel) || !usedEffort || !EFFORTS.includes(usedEffort)) {
       throw new Error("reviewer did not report its effective model and effort");
     }
-    checkHead();
-    const after = view();
-    if (pr.headRefOid !== after.headRefOid || pr.baseRefName !== after.baseRefName || pr.baseRefOid !== after.baseRefOid) {
-      throw new Error("PR head or base moved during review; rerun review.ts");
-    }
-    const description = `${mode ? `${mode} ` : ""}${verdict} | ${usedModel} ${usedEffort} | ${pr.baseRefName}@${mergeBase}`;
-    if (description.length > 140) throw new Error("debt-verdict status is over GitHub's 140 characters (base branch name too long)");
-    const state = verdict === "rework needed" ? "failure" : "success";
-    if (run(dir, ["gh", "api", `repos/${repoOf(pr)}/statuses/${pr.headRefOid}`, "-f", "context=debt-verdict",
-      "-f", `state=${state}`, "-f", `description=${description}`]) === null) throw new Error("could not post debt-verdict status");
+    const state = postVerdict(dir, pr, view, checkHead, mode, verdict, cli!, usedModel, usedEffort, mergeBase);
     // Kept only once posted, so the report a confirm reads is the one the gate trusts.
     if (!partial) {
       mkdirSync(reports, { recursive: true });
       await Bun.write(join(reports, `${pr.headRefOid}.md`), report);
     }
-    // One line per posted run, so an audit can time reviews (statuses are not kept long enough to read back).
-    logRun(pr.url, mode ?? "full", cli!, usedModel, usedEffort);
     if (state === "failure") process.exitCode = 1;
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+function postVerdict(
+  dir: string,
+  pr: Pr,
+  view: () => Pr,
+  checkHead: () => void,
+  mode: string | undefined,
+  verdict: string,
+  provider: string,
+  usedModel: string,
+  usedEffort: string,
+  mergeBase: string,
+) {
+  checkHead();
+  const after = view();
+  if (pr.headRefOid !== after.headRefOid || pr.baseRefName !== after.baseRefName || pr.baseRefOid !== after.baseRefOid) {
+    throw new Error("PR head or base moved during review; rerun review.ts");
+  }
+  const description = `${mode ? `${mode} ` : ""}${verdict} | ${usedModel} ${usedEffort} | ${pr.baseRefName}@${mergeBase}`;
+  if (description.length > 140) throw new Error("debt-verdict status is over GitHub's 140 characters (base branch name too long)");
+  const state = verdict === "rework needed" ? "failure" : "success";
+  if (run(dir, ["gh", "api", `repos/${repoOf(pr)}/statuses/${pr.headRefOid}`, "-f", "context=debt-verdict",
+    "-f", `state=${state}`, "-f", `description=${description}`]) === null) throw new Error("could not post debt-verdict status");
+  logRun(pr.url, usedModel === SMALL_FIX_MODEL ? "small-fix" : (mode ?? "full"), provider, usedModel, usedEffort);
+  return state;
 }
 
 function logRun(prUrl: string, kind: string, provider: string, model: string, effort: string) {
@@ -143,12 +149,32 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
   if (proof.policy) {
     throw new Error(`the repo's reviewer policy requires ${proof.policy.models.join(" or ")} at ${proof.policy.effort}+: run review.ts confirm`);
   }
+  if (proof.state !== "failure") {
+    throw new Error("the latest review already passed; no small-fix confirm is needed");
+  }
+  if (proof.reviewed === pr.headRefOid) {
+    throw new Error(`HEAD (${pr.headRefOid.slice(0, 8)}) already has a failed review; push a new fix commit first`);
+  }
   if (proof.confirms >= MAX_CONFIRMS) {
     throw new Error(`${MAX_CONFIRMS} confirm rounds already ran after the full review: the loop stops; escalate to the user instead of reopening the PR`);
   }
   const fullSha = proof.full.reviewed;
   const fullReportFile = Bun.file(join(reports, `${fullSha}.md`));
-  const fullReport = (await fullReportFile.exists()) ? await fullReportFile.text() : "";
+  if (!(await fullReportFile.exists())) {
+    throw new Error(`the full review report of ${fullSha} is missing on this machine; run review.ts confirm`);
+  }
+  const fullReport = (await fullReportFile.text()).trim();
+  if (!fullReport) throw new Error(`the full review report of ${fullSha} is empty; run review.ts confirm`);
+
+  // Require a real code change since the latest failed review (prevents re-clearing an unchanged failed confirm).
+  const sinceLatest = mergedTree(dir, proof.reviewed, mergeBase);
+  if (!sinceLatest) throw new Error(`cannot read ${proof.reviewed}; fetch it first`);
+  const latestChanged = run(dir, ["git", "diff", "--name-only", "--no-renames", sinceLatest, pr.headRefOid]);
+  if (!latestChanged || !latestChanged.split("\n").filter(Boolean).some((p) => !isData(p))) {
+    throw new Error(`no new code changes since the failed review at ${proof.reviewed.slice(0, 8)}`);
+  }
+
+  // Measure the cumulative fix since the full review against the fixed 40-line cap.
   const from = mergedTree(dir, fullSha, mergeBase);
   if (!from) throw new Error(`cannot read ${fullSha}; fetch it first`);
   const nameStatus = run(dir, ["git", "diff", "--name-status", "--no-renames", from, pr.headRefOid]);
@@ -164,10 +190,9 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
     if (st === "A") addedCode.push(path);
   }
   if (addedCode.length) throw new Error(`small-fix refuses newly added code files (${addedCode.join(", ")}): run review.ts confirm`);
-  if (fullReport && changedCodeFiles.length > 0 && !changedCodeFiles.some((p) => fullReport.includes(p) || fullReport.includes(p.split("/").pop() ?? p))) {
-    throw new Error(`fix touches no file named in the full review report (${changedCodeFiles.join(", ")}): run review.ts confirm`);
+  if (changedCodeFiles.length === 0 || !changedCodeFiles.some((p) => fullReport.includes(p))) {
+    throw new Error(`fix touches no exact file path named in the full review report (${changedCodeFiles.join(", ")}): run review.ts confirm`);
   }
-  const maxLines = Math.max(1, Number(process.env.SMALL_FIX_MAX_LINES ?? DEFAULT_SMALL_FIX_MAX_LINES) || DEFAULT_SMALL_FIX_MAX_LINES);
   let changedLines = 0;
   for (const line of numstat.split("\n").filter(Boolean)) {
     const [a = "0", d = "0", path = ""] = line.split("\t");
@@ -175,17 +200,17 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
     if (a === "-" || d === "-") throw new Error(`small-fix refuses binary code change (${path}): run review.ts confirm`);
     changedLines += Number(a) + Number(d);
   }
-  if (changedLines > maxLines) {
-    throw new Error(`fix diff is ${changedLines} changed code lines (limit ${maxLines}): run review.ts confirm`);
+  if (changedLines > DEFAULT_SMALL_FIX_MAX_LINES) {
+    throw new Error(`fix diff is ${changedLines} changed code lines (limit ${DEFAULT_SMALL_FIX_MAX_LINES}): run review.ts confirm`);
   }
   const gitDir = resolve(dir, run(dir, ["git", "rev-parse", "--git-dir"]) ?? ".git");
   const headTree = run(dir, ["git", "rev-parse", "HEAD^{tree}"]);
   const passedFile = Bun.file(join(gitDir, "check-passed"));
   const passedTree = (await passedFile.exists()) ? (await passedFile.text()).trim() : "";
-  if ((!headTree || passedTree !== headTree) && process.env.SMALL_FIX_TESTED !== "1") {
-    throw new Error("small-fix needs a passing check on HEAD (pre-push check records check-passed, or set SMALL_FIX_TESTED=1 after running tests)");
+  if (!headTree || passedTree !== headTree) {
+    throw new Error("small-fix requires a passing check bound to HEAD^{tree} (pre-push check records check-passed)");
   }
-  return `small-fix verified (${changedLines}/${maxLines} changed code lines since ${fullSha.slice(0, 8)}, checks passed)\nVerdict: no debt added`;
+  return `small-fix verified (${changedLines}/${DEFAULT_SMALL_FIX_MAX_LINES} changed code lines since ${fullSha.slice(0, 8)}, checks passed)\nVerdict: no debt added`;
 }
 
 /** Refuses a review that would judge nothing new: only the base came in (a retargeted PR excepted: the gate wants it

@@ -787,6 +787,30 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
     }).exitCode,
   ).toBe(0);
 
+  // Refuses small-fix on an unchanged head after a failed confirm (never replaces failure with success on same SHA).
+  const failedConfirm = {
+    context: "debt-verdict",
+    creator: { login: "reviewer" },
+    state: "failure",
+    description: `confirm rework needed | gpt-review medium | main@${base}`,
+    created_at: "2026-12-01T00:01:00Z",
+    id: 2,
+  };
+  expect(
+    runSf(fixed, {
+      REVIEWED: fixed,
+      FULL: fullSha,
+      STATUSES: JSON.stringify([[failedConfirm]]),
+      FULL_STATUSES: JSON.stringify([[failedFull]]),
+    }).stderr.toString(),
+  ).toContain("already has a failed review");
+  expect(existsSync(posted)).toBe(false);
+
+  // Refuses small-fix when the saved full review report is missing.
+  unlinkSync(join(reportsDir, `${fullSha}.md`));
+  expect(runSf(fixed).stderr.toString()).toContain("report of");
+  writeFileSync(join(reportsDir, `${fullSha}.md`), "Blocking: fix app.ts:1\nVerdict: rework needed\n");
+
   // Refuses small-fix when the repo enforces an explicit reviewer policy.
   expect(runSf(fixed, { TREE: policyTree, POLICY: policy }).stderr.toString()).toContain("reviewer policy");
 
@@ -796,7 +820,7 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
   c(dir, "commit -q -m unrelated");
   const unrelated = sha("HEAD");
   writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
-  expect(runSf(unrelated).stderr.toString()).toContain("no file named in the full review report");
+  expect(runSf(unrelated).stderr.toString()).toContain("no exact file path named in the full review report");
 
   // Refuses a newly added code file.
   sh(dir, `git reset -q --hard ${fullSha}`);

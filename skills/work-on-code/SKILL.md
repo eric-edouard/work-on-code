@@ -179,7 +179,7 @@ Everything of fast mode, and:
   - Claude sessions and agents compact at 300k (user setting `modelSettings.<model>.autoCompactWindow`): past that, each call rereads more than it does.
   - A screenshot is costly: take one only to judge visuals, at reduced scale when possible; read state from the accessibility or text tree.
 - **Builders** (one per bundle item, see Bundles): the brief names the files, the tests to run, and the `Agent-Model` commit trailer. It runs only those tests while iterating, commits after each fix, and stops if stalled (replaced by a finisher starting from the branch's commits). Work from test passes: one PR per round, and a pass reported while that PR is open folds its fixes into it before the verdict.
-- **Multi-bundle orchestration:** prefer the durable T3 Workflow (`t3 workflow start work-on-code`) over keeping an LLM session alive as a scheduler. When running without T3, cap concurrent heavy local CLIs (`codex exec`, `claude -p`, `pi`) at 4, launch dependent bundles from the parent PR's branch once open (retarget and re-review after the parent merges), and run `land.ts` in the background rather than in the foreground.
+- **Durable PR lifecycle:** prefer the durable T3 Workflow (`t3 workflow start work-on-code` / `work-on-code-review`) over keeping an LLM session alive to poll builds, reviews and landings. When running multiple bundles without T3, cap concurrent heavy local CLIs (`codex exec`, `claude -p`, `pi`) at 4, launch dependent bundles from the parent PR's branch once open (retarget and re-review after the parent merges), and run `land.ts` in the background rather than in the foreground.
 
 ## Plan (before code)
 

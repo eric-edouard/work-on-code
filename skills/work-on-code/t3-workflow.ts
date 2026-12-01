@@ -3,8 +3,8 @@
 // Zero hardcoded models: reads live enabled providers, current models, rates and 24h/7d usage from ~/.t3/userdata.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const { workflow, step, agent, ask, title, tags, subject, stop, store } = T3;
@@ -12,33 +12,11 @@ const { workflow, step, agent, ask, title, tags, subject, stop, store } = T3;
 const T3_USERDATA = join(process.env.T3CODE_HOME ?? join(homedir(), ".t3"), "userdata");
 const SKILL_DIR = join(homedir(), ".agents", "skills", "work-on-code");
 const PICKS_FILE = join(homedir(), ".agents", "work-on-code.json");
+const RUNS_LOG = join(homedir(), ".agents", "work-on-code-runs.jsonl");
 
 type Rank = "frontier" | "senior" | "junior" | "intern";
 type Tier = "small" | "standard" | "hard";
 type Mode = "normal" | "fast" | "ultrafast";
-
-interface ProviderInfo {
-  instanceId: string;
-  driver: string;
-  displayName: string;
-  ranks: Record<Rank, string>;
-  tokens24h: number;
-  tokens7d: number;
-}
-
-interface ModelChoice {
-  instanceId: string;
-  driver: string;
-  model: string;
-  effort: string;
-  rank: Rank;
-}
-
-interface PickOption {
-  label: string;
-  planner: ModelChoice;
-  builder: ModelChoice;
-}
 
 const ModelChoiceSchema = Schema.Struct({
   instanceId: Schema.String,
@@ -48,6 +26,42 @@ const ModelChoiceSchema = Schema.Struct({
   rank: Schema.Literals(["frontier", "senior", "junior", "intern"]),
 });
 
+const ProviderSchema = Schema.Struct({
+  instanceId: Schema.String,
+  driver: Schema.String,
+  displayName: Schema.String,
+  ranks: Schema.Struct({
+    frontier: Schema.String,
+    senior: Schema.String,
+    junior: Schema.String,
+    intern: Schema.String,
+  }),
+  tokens24h: Schema.Number,
+  tokens7d: Schema.Number,
+});
+
+const PickOptionSchema = Schema.Struct({
+  label: Schema.String,
+  planner: ModelChoiceSchema,
+  builder: ModelChoiceSchema,
+});
+
+const DiscoverySchema = Schema.Struct({
+  providers: Schema.Array(ProviderSchema),
+  options: Schema.Array(PickOptionSchema),
+  usageSummary: Schema.Record(Schema.String, Schema.String),
+});
+
+const ReviewResultSchema = Schema.Struct({
+  passed: Schema.Boolean,
+  reshaped: Schema.Boolean,
+  verdict: Schema.String,
+  compound: Schema.String,
+  reviewer: Schema.String,
+  headSha: Schema.String,
+  report: Schema.String,
+});
+
 const LastPicksSchema = Schema.Struct({
   plannerInstanceId: Schema.String,
   builderInstanceId: Schema.String,
@@ -55,44 +69,9 @@ const LastPicksSchema = Schema.Struct({
 
 const lastPicksEntry = store.entry("work-on-code/last-picks", LastPicksSchema);
 
-const DiscoverySchema = Schema.Struct({
-  providers: Schema.Array(
-    Schema.Struct({
-      instanceId: Schema.String,
-      driver: Schema.String,
-      displayName: Schema.String,
-      ranks: Schema.Struct({
-        frontier: Schema.String,
-        senior: Schema.String,
-        junior: Schema.String,
-        intern: Schema.String,
-      }),
-      tokens24h: Schema.Number,
-      tokens7d: Schema.Number,
-    }),
-  ),
-  options: Schema.Array(
-    Schema.Struct({
-      label: Schema.String,
-      planner: ModelChoiceSchema,
-      builder: ModelChoiceSchema,
-    }),
-  ),
-  usageSummary: Schema.Record(Schema.String, Schema.String),
-});
-
-const ReviewResultSchema = Schema.Struct({
-  ok: Schema.Boolean,
-  passed: Schema.Boolean,
-  verdict: Schema.String,
-  compound: Schema.String,
-  report: Schema.String,
-  reviewer: Schema.String,
-});
-
-const FixReturnSchema = Schema.Struct({
-  summary: Schema.String,
-});
+type ProviderInfo = typeof ProviderSchema.Type;
+type ModelChoice = typeof ModelChoiceSchema.Type;
+type PickOption = typeof PickOptionSchema.Type;
 
 function readJsonSafe(file: string): Record<string, unknown> | null {
   try {
@@ -206,16 +185,17 @@ function rankModels(slugs: string[], ratesDoc: Record<string, Record<string, unk
   return { frontier: ordered[0]!, senior: ordered[1]!, junior: ordered[2]!, intern: ordered[3]! };
 }
 
-/** Single policy table for ranks and efforts across plan, build, and verdict. */
+/** Single policy table aligned with SKILL.md tier, mode, and strict-path rules. */
 function stepPolicy(tier: Tier, mode: Mode, strictPath: boolean) {
-  const highVerdict = tier === "hard" && mode === "normal" && strictPath;
+  const keepHard = tier === "hard" && strictPath;
   return {
     planRank: (tier === "hard" ? "frontier" : tier === "standard" ? "senior" : "junior") as Rank,
+    planReviewRank: "senior" as Rank,
     buildRank: (tier === "hard" ? "frontier" : "junior") as Rank,
-    verdictRank: (tier === "hard" && mode === "normal" ? "senior" : "junior") as Rank,
+    verdictRank: (keepHard || (tier === "hard" && mode === "normal") ? "senior" : "junior") as Rank,
     planEffort: tier === "hard" ? "high" : "medium",
     buildEffort: tier === "hard" ? "high" : "medium",
-    verdictEffort: mode === "ultrafast" ? "low" : highVerdict ? "high" : "medium",
+    verdictEffort: keepHard ? "high" : mode === "ultrafast" ? "low" : "medium",
     confirmEffort: "medium",
   };
 }
@@ -236,8 +216,17 @@ function toAgentModel(choice: ModelChoice) {
   };
 }
 
+function runtimeModeFor(choice: ModelChoice): "full-access" | "auto" {
+  if (choice.driver !== "codex") return "full-access";
+  const picks = readJsonSafe(PICKS_FILE);
+  return picks?.codexBuildSandbox === "danger-full-access" ? "full-access" : "auto";
+}
+
 function signLine(choice: ModelChoice): string {
-  return `${choice.instanceId}/${choice.model || "default"} (effort: ${choice.effort})`;
+  const hasEffort = Boolean(modelOptionsFor(choice.driver, choice.effort));
+  return hasEffort
+    ? `${choice.instanceId}/${choice.model || "default"} (effort: ${choice.effort})`
+    : `${choice.instanceId}/${choice.model || "default"}`;
 }
 
 function trailerInstruction(choice: ModelChoice, stepName: string): string {
@@ -356,60 +345,147 @@ function resolveVerdictCli(
   strictPath: boolean,
   isConfirm: boolean,
 ): { cli: "codex" | "claude"; model: string; effort: string } {
-  const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank }> | null;
+  const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank; effort?: string }> | null;
   const pol = stepPolicy(tier, mode, strictPath);
   const rank: Rank = isConfirm ? "junior" : pol.verdictRank;
   const pick = picks?.[rank];
   const cli: "codex" | "claude" = pick?.cli === "claude" ? "claude" : "codex";
   const targetRank: Rank = pick?.as ?? rank;
   const driver = cli === "claude" ? "claudeAgent" : "codex";
-  const prov = providers.find((p) => p.driver === driver) ?? providers.find((p) => p.driver === "codex" || p.driver === "claudeAgent");
+  const prov = providers.find((p) => p.driver === driver);
   const model = prov?.ranks[targetRank] || prov?.ranks.frontier || (cli === "codex" ? (readCodexLiveSlugs()[0] ?? "") : "");
   if (!model) throw new Error(`cannot resolve a live ${cli} model for verdict; check T3 model-manifest.json or ${cli} login`);
-  return { cli, model, effort: isConfirm ? pol.confirmEffort : pol.verdictEffort };
+  const baseEffort = isConfirm ? pol.confirmEffort : pol.verdictEffort;
+  const effort = !isConfirm && tier === "hard" && strictPath ? "high" : (pick?.effort ?? baseEffort);
+  return { cli, model, effort };
 }
 
-function runReviewScript(args: string[]) {
+function readLatestPostedReviewer(prUrl: string, fallback: string): string {
   try {
-    const out = execFileSync("bun", [join(SKILL_DIR, "review.ts"), ...args], {
+    if (!existsSync(RUNS_LOG)) return fallback;
+    const lines = readFileSync(RUNS_LOG, "utf8").trim().split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const row = JSON.parse(lines[i]!) as { pr?: string; provider?: string; model?: string; effort?: string };
+      if (row.pr === prUrl && row.model) {
+        return `${row.provider ?? "reviewer"}/${row.model} (effort: ${row.effort ?? "default"})`;
+      }
+    }
+  } catch {}
+  return fallback;
+}
+
+function readPrMeta(worktreePath: string, prNumber: number): { url: string; headSha: string; body: string; tierFromBody?: Tier } {
+  const raw = execFileSync("gh", ["pr", "view", String(prNumber), "--json", "url,headRefOid,body"], {
+    cwd: worktreePath,
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const parsed = JSON.parse(raw) as { url: string; headRefOid: string; body?: string };
+  const body = parsed.body ?? "";
+  const tierMatch = /^Tier:\s*(small|standard|hard)\b/m.exec(body);
+  return {
+    url: parsed.url,
+    headSha: parsed.headRefOid,
+    body,
+    tierFromBody: tierMatch?.[1] as Tier | undefined,
+  };
+}
+
+function runReviewScript(args: string[], prUrl: string, fallbackReviewer: string, headSha: string, extraEnv?: Record<string, string>) {
+  let out = "";
+  let exited = 0;
+  try {
+    out = execFileSync("bun", [join(SKILL_DIR, "review.ts"), ...args], {
       cwd: homedir(),
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
       maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const verdict = /^Verdict:\s*(.+)$/m.exec(out)?.[1]?.trim() ?? "no debt added";
-    const compound = /^Compound:\s*(.+)$/m.exec(out)?.[1]?.trim() ?? "none";
-    return { ok: true, passed: verdict !== "rework needed", verdict, compound, report: out.trim() };
   } catch (e) {
-    const err = e as { stdout?: string; stderr?: string; message?: string };
-    const out = `${err.stdout ?? ""}\n${err.stderr ?? ""}`.trim();
-    const verdict = /^Verdict:\s*(.+)$/m.exec(out)?.[1]?.trim() ?? "rework needed";
-    const compound = /^Compound:\s*(.+)$/m.exec(out)?.[1]?.trim() ?? "none";
-    return { ok: false, passed: false, verdict, compound, report: out || err.message || "review failed" };
+    const err = e as { status?: number; stdout?: string; stderr?: string; message?: string };
+    exited = err.status ?? 1;
+    out = `${err.stdout ?? ""}\n${err.stderr ?? err.message ?? ""}`.trim();
+  }
+  const verdictMatch = /^Verdict:\s*(debt reduced|no debt added|debt added|rework needed)\s*$/m.exec(out);
+  if (!verdictMatch) {
+    throw new Error(`review.ts did not post a verdict (exit ${exited}): ${out.slice(-600)}`);
+  }
+  const verdict = verdictMatch[1]!;
+  const compound = /^Compound:\s*(.+)$/m.exec(out)?.[1]?.trim() ?? "none";
+  const reshaped = /^Reshaped:\s*yes\s*$/mi.test(out);
+  const reviewer = readLatestPostedReviewer(prUrl, fallbackReviewer);
+  return { passed: verdict !== "rework needed", reshaped, verdict, compound, reviewer, headSha, report: out.trim() };
+}
+
+function trySmallFixScript(worktreePath: string, prNumber: number, prUrl: string, headSha: string) {
+  try {
+    return runReviewScript([worktreePath, String(prNumber), "small-fix"], prUrl, "deterministic/small-fix (effort: none)", headSha);
+  } catch {
+    return null;
   }
 }
 
-function runLandScript(worktreePath: string, prNumber: number) {
+function writePrVerdictBody(worktreePath: string, prNumber: number, info: {
+  reviewedSha: string;
+  signed: string;
+  verdict: string;
+  compound: string;
+  fixesSummary: string;
+}) {
+  const meta = readPrMeta(worktreePath, prNumber);
+  const block = [
+    "## Debt verdict",
+    `Reviewed: ${info.reviewedSha}`,
+    `Signed: ${info.signed}`,
+    `Verdict: ${info.verdict}`,
+    `Fixes after review: ${info.fixesSummary || "none"}`,
+    `Compound: ${info.compound || "none"}`,
+  ].join("\n");
+  const stripped = meta.body.replace(/\n*## Debt verdict[\s\S]*$/m, "").trimEnd();
+  const nextBody = `${stripped}\n\n${block}\n`;
+  const tmp = mkdtempSync(join(tmpdir(), "woc-pr-body-"));
+  try {
+    const file = join(tmp, "body.md");
+    writeFileSync(file, nextBody);
+    execFileSync("gh", ["pr", "edit", String(prNumber), "--body-file", file], {
+      cwd: worktreePath,
+      encoding: "utf8",
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function runLandScript(worktreePath: string, prNumber: number): { merged: boolean; exitCode: number; output: string } {
   try {
     const out = execFileSync("bun", [join(SKILL_DIR, "land.ts"), String(prNumber)], {
-      cwd: worktreePath,
+      cwd: homedir(),
+      env: { ...process.env, LAND_DIR: worktreePath },
       encoding: "utf8",
       timeout: 15 * 60 * 1000,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return { merged: true, output: out.slice(-2000) };
+    return { merged: true, exitCode: 0, output: out.slice(-2000) };
   } catch (e) {
-    const err = e as { stdout?: string; stderr?: string; message?: string };
-    return { merged: false, output: `${err.stdout ?? ""}\n${err.stderr ?? err.message ?? "land failed"}`.trim().slice(-2000) };
+    const err = e as { status?: number; stdout?: string; stderr?: string; message?: string };
+    return {
+      merged: false,
+      exitCode: err.status ?? 1,
+      output: `${err.stdout ?? ""}\n${err.stderr ?? err.message ?? "land failed"}`.trim().slice(-2000),
+    };
   }
 }
 
-/** Shared durable lifecycle: full verdict -> bounded visible fix + small-fix/confirm -> ask() escalation -> land. */
+/** Shared durable lifecycle: full verdict -> bounded visible fix + small-fix/confirm -> ask() escalation -> PR body -> land. */
 function* runVerdictAndLand(ctx: {
   project: string;
   prNumber: number;
-  prUrl?: string;
+  prUrl: string;
   worktreePath: string;
   tier: Tier;
   mode: Mode;
@@ -425,80 +501,106 @@ function* runVerdictAndLand(ctx: {
     "verdict-full",
     { returns: ReviewResultSchema },
     Effect.sync(() => {
+      const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
       const rev = resolveVerdictCli(ctx.providers, ctx.tier, ctx.mode, ctx.strictPath, false);
-      const res = runReviewScript([ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort]);
-      return { ...res, reviewer: `${rev.cli}/${rev.model} (effort: ${rev.effort})` };
+      return runReviewScript(
+        [ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort],
+        meta.url,
+        `${rev.cli}/${rev.model} (effort: ${rev.effort})`,
+        meta.headSha,
+      );
     }),
   );
 
-  let passed = fullVerdict.passed;
-  let latestReport = fullVerdict.report;
+  let latest = fullVerdict;
   let compound = fullVerdict.compound;
-  let lastReviewer = fullVerdict.reviewer;
   let fixerChoice = ctx.fixerChoice;
   let fixThreadId = ctx.existingThreadId;
+  const fixNotes: string[] = [];
 
-  if (!passed && !fixerChoice) {
+  if (!latest.passed && !fixerChoice) {
     const pick = yield* ask("pick-fixer", {
       title: `PR #${ctx.prNumber} needs fixes — pick fixer provider`,
       choices: ctx.options.map((o) => o.label),
-      data: { prUrl: ctx.prUrl, usageByProvider: ctx.usageSummary, report: latestReport },
+      data: { prUrl: ctx.prUrl, usageByProvider: ctx.usageSummary, report: latest.report },
       timeout: "2 days",
     });
     if (Option.isNone(pick)) return yield* stop("fixer selection timed out");
     fixerChoice = (ctx.options.find((o) => o.label === pick.value.choice) ?? ctx.options[0]!).builder;
   }
 
-  for (let round = 1; !passed && round <= 2; round++) {
+  for (let round = 1; !latest.passed && round <= 2; round++) {
     const fixBrief = [
-      `Verdict round ${round} returned rework needed (${lastReviewer}) for PR #${ctx.prNumber} in ${ctx.worktreePath}.`,
+      `Verdict round ${round} returned rework needed (${latest.reviewer}) for PR #${ctx.prNumber} in ${ctx.worktreePath}.`,
       "Fix ONLY the Blocking items listed below (never invent unrelated changes). Run tests, commit, and push (so the pre-push check records check-passed).",
       trailerInstruction(fixerChoice!, `fix-${round}`),
       "Do NOT run review.ts, do NOT merge, and NEVER close/reopen the PR.",
-      `Complete review report:\n${latestReport}`,
+      `Complete review report:\n${latest.report}`,
     ].join("\n\n");
 
     const fixRun = fixThreadId
       ? yield* agent(`fix-${round}`, {
           thread: fixThreadId,
           brief: fixBrief,
-          returns: FixReturnSchema,
+          returns: Schema.Struct({ summary: Schema.String }),
           timeout: "1 hour",
         })
       : yield* agent(`fix-${round}`, {
           project: ctx.project,
           model: toAgentModel(fixerChoice!),
-          runtimeMode: "full-access",
+          runtimeMode: runtimeModeFor(fixerChoice!),
           title: `Fix PR #${ctx.prNumber} (round ${round})`,
           brief: fixBrief,
-          returns: FixReturnSchema,
+          returns: Schema.Struct({ summary: Schema.String }),
           timeout: "1 hour",
         });
     fixThreadId = fixRun.thread;
+    fixNotes.push(`round ${round}: ${fixRun.value.summary}`);
 
     const confirmRes = yield* step(
       `confirm-${round}`,
       { returns: ReviewResultSchema },
       Effect.sync(() => {
-        // Let review.ts deterministically decide if small-fix applies (<=40 lines, no new code files, cited file, check-passed, no repo reviewer policy).
-        const sf = runReviewScript([ctx.worktreePath, String(ctx.prNumber), "small-fix"]);
-        if (sf.passed) return { ...sf, reviewer: "deterministic/small-fix (effort: none)" };
+        const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
+        const sf = trySmallFixScript(ctx.worktreePath, ctx.prNumber, meta.url, meta.headSha);
+        if (sf?.passed) return sf;
         const rev = resolveVerdictCli(ctx.providers, ctx.tier, ctx.mode, ctx.strictPath, true);
-        const res = runReviewScript([ctx.worktreePath, String(ctx.prNumber), "confirm", rev.cli, rev.model, rev.effort]);
-        return { ...res, reviewer: `${rev.cli}/${rev.model} (effort: ${rev.effort})` };
+        return runReviewScript(
+          [ctx.worktreePath, String(ctx.prNumber), "confirm", rev.cli, rev.model, rev.effort],
+          meta.url,
+          `${rev.cli}/${rev.model} (effort: ${rev.effort})`,
+          meta.headSha,
+        );
       }),
     );
 
-    passed = confirmRes.passed;
-    latestReport = confirmRes.report;
-    lastReviewer = confirmRes.reviewer;
+    latest = confirmRes;
     if (confirmRes.compound !== "none") compound = confirmRes.compound;
 
-    if (!passed) {
+    if (!latest.passed && latest.reshaped) {
+      latest = yield* step(
+        `verdict-reshaped-${round}`,
+        { returns: ReviewResultSchema },
+        Effect.sync(() => {
+          const meta = readPrMeta(ctx.worktreePath, ctx.prNumber);
+          const rev = resolveVerdictCli(ctx.providers, ctx.tier, ctx.mode, ctx.strictPath, false);
+          return runReviewScript(
+            [ctx.worktreePath, String(ctx.prNumber), rev.cli, rev.model, rev.effort],
+            meta.url,
+            `${rev.cli}/${rev.model} (effort: ${rev.effort})`,
+            meta.headSha,
+            { REVIEW_FULL_AGAIN: "confirm said Reshaped: yes" },
+          );
+        }),
+      );
+      if (latest.compound !== "none") compound = latest.compound;
+    }
+
+    if (!latest.passed) {
       const decision = yield* ask(`escalate-${round}`, {
         title: `PR #${ctx.prNumber} still needs rework after confirm #${round}`,
         choices: round < 2 ? ["One more targeted fix", "Stop here (I will inspect)"] : ["Stop here (I will inspect)"],
-        data: { prUrl: ctx.prUrl, round, reviewer: lastReviewer, fixSummary: fixRun.value.summary, report: latestReport },
+        data: { prUrl: ctx.prUrl, round, reviewer: latest.reviewer, fixSummary: fixRun.value.summary, report: latest.report },
         timeout: "2 days",
       });
       if (Option.isNone(decision) || decision.value.choice !== "One more targeted fix") {
@@ -507,21 +609,54 @@ function* runVerdictAndLand(ctx: {
     }
   }
 
-  if (!passed) return yield* stop(`PR #${ctx.prNumber} did not pass after 2 confirms`);
+  if (!latest.passed) return yield* stop(`PR #${ctx.prNumber} did not pass after 2 confirms`);
 
-  const landResult = ctx.autoLand
-    ? yield* step(
-        "land",
-        { returns: Schema.Struct({ merged: Schema.Boolean, output: Schema.String }) },
+  yield* step(
+    "write-verdict-body",
+    { returns: Schema.Void },
+    Effect.sync(() =>
+      writePrVerdictBody(ctx.worktreePath, ctx.prNumber, {
+        reviewedSha: latest.headSha,
+        signed: latest.reviewer,
+        verdict: latest.verdict,
+        compound,
+        fixesSummary: fixNotes.join("; ") || "none",
+      }),
+    ),
+  );
+
+  let merged = false;
+  let landOutput = "autoLand disabled";
+  if (ctx.autoLand) {
+    for (let attempt = 1; !merged && attempt <= 3; attempt++) {
+      const landRes = yield* step(
+        `land-${attempt}`,
+        { returns: Schema.Struct({ merged: Schema.Boolean, exitCode: Schema.Number, output: Schema.String }) },
         Effect.sync(() => runLandScript(ctx.worktreePath, ctx.prNumber)),
-      )
-    : { merged: false, output: "autoLand disabled" };
+      );
+      merged = landRes.merged;
+      landOutput = landRes.output;
+      if (!merged) {
+        const why = landRes.exitCode === 3 ? "base changed PR files (base review needed)" : `land exited ${landRes.exitCode}`;
+        const decision = yield* ask(`land-failed-${attempt}`, {
+          title: `PR #${ctx.prNumber} could not land: ${why}`,
+          choices: ["Retry land", "Stop here (I will land manually)"],
+          data: { prUrl: ctx.prUrl, exitCode: landRes.exitCode, output: landRes.output },
+          timeout: "2 days",
+        });
+        if (Option.isNone(decision) || decision.value.choice !== "Retry land") {
+          return yield* stop(`landing stopped (${why}): ${ctx.prUrl}`);
+        }
+      }
+    }
+    if (!merged) return yield* stop(`PR #${ctx.prNumber} did not merge after 3 attempts`);
+  }
 
-  return { merged: landResult.merged, compound, verdict: lastReviewer, landOutput: landResult.output };
+  return { merged, verdict: latest.verdict, reviewer: latest.reviewer, compound, landOutput };
 }
 
 // ---------------------------------------------------------------------------
-// Workflow 1: Full lifecycle (Plan -> Worktree Build -> Verdict -> Fix/Confirm -> Escalate -> Land)
+// Workflow 1: Full lifecycle (Plan -> Hard Plan Review -> Worktree Build -> Verdict -> Fix/Confirm -> Land)
 // ---------------------------------------------------------------------------
 workflow(
   "work-on-code",
@@ -588,8 +723,11 @@ workflow(
     );
     yield* tags(["work-on-code", tier, mode, `plan:${plannerChoice.instanceId}`, `build:${builderChoice.instanceId}`]);
 
-    let debtPlan = `Tier: ${tier}\nMode: ${mode}\nSigned: ${signLine(plannerChoice)}`;
-    if (tier !== "small" && mode === "normal") {
+    const ranPlan = tier !== "small" && mode === "normal";
+    let planSignature = "skipped";
+    let debtPlan = `Tier: ${tier}\nMode: ${mode}\nSigned: skipped (no separate plan step)`;
+    if (ranPlan) {
+      planSignature = signLine(plannerChoice);
       const planRun = yield* agent("plan", {
         project: payload.project,
         interactionMode: "plan",
@@ -599,18 +737,42 @@ workflow(
           `Read ${join(SKILL_DIR, "SKILL.md")} and the repo's AGENTS.md.`,
           `Goal: ${payload.goal}`,
           `Tier: ${tier}. Do not edit files. Produce a concise ## Debt plan (Inventory with rg file:line, Shape, State, Deletes, Net lines) ending with:`,
-          `Signed: ${signLine(plannerChoice)}`,
+          `Signed: ${planSignature}`,
         ].join("\n\n"),
         returns: Schema.Struct({ debtPlan: Schema.String, summary: Schema.String }),
         timeout: "45 minutes",
       });
       debtPlan = planRun.value.debtPlan;
+
+      if (tier === "hard") {
+        const revProv = discovery.providers.find((p) => p.instanceId !== plannerChoice.instanceId && p.ranks.senior) ?? discovery.providers[0]!;
+        const planRevChoice: ModelChoice = {
+          instanceId: revProv.instanceId,
+          driver: revProv.driver,
+          model: revProv.ranks[pol.planReviewRank] || revProv.ranks.frontier,
+          effort: "medium",
+          rank: pol.planReviewRank,
+        };
+        const planCheck = yield* agent("plan-review", {
+          project: payload.project,
+          interactionMode: "plan",
+          model: toAgentModel(planRevChoice),
+          title: `Plan review: ${payload.goal.slice(0, 65)}`,
+          brief: [
+            `Read ${join(SKILL_DIR, "plan-review.md")} and follow it against this repo.`,
+            `Plan to check:\n${debtPlan}`,
+          ].join("\n\n"),
+          returns: Schema.Struct({ findings: Schema.String }),
+          timeout: "30 minutes",
+        });
+        debtPlan = `${debtPlan}\nPlan review (${signLine(planRevChoice)}): ${planCheck.value.findings}`;
+      }
     }
 
     const buildRun = yield* agent("build", {
       project: payload.project,
       workspace: { type: "worktree", baseRef, startFromOrigin: true },
-      runtimeMode: "full-access",
+      runtimeMode: runtimeModeFor(builderChoice),
       model: toAgentModel(builderChoice),
       title: `Build: ${payload.goal.slice(0, 70)}`,
       brief: [
@@ -653,7 +815,7 @@ workflow(
       prNumber: buildRun.value.prNumber,
       prUrl: buildRun.value.prUrl,
       ...outcome,
-      signatures: { plan: signLine(plannerChoice), build: signLine(builderChoice), verdict: outcome.verdict },
+      signatures: { plan: planSignature, build: signLine(builderChoice), reviewer: outcome.reviewer },
     };
   }),
 );
@@ -677,13 +839,23 @@ workflow(
     }),
   },
   Effect.fn(function* (payload) {
-    const tier: Tier = payload.tier ?? "standard";
     const mode: Mode = payload.mode ?? "normal";
     const strictPath = payload.strictPath ?? false;
     const autoLand = payload.autoLand ?? true;
 
+    const prInfo = yield* step(
+      "inspect-pr",
+      { returns: Schema.Struct({ url: Schema.String, tier: Schema.Literals(["small", "standard", "hard"]) }) },
+      Effect.sync(() => {
+        const meta = readPrMeta(payload.worktreePath, payload.pr);
+        return { url: meta.url, tier: payload.tier ?? meta.tierFromBody ?? "standard" };
+      }),
+    );
+    const tier: Tier = prInfo.tier;
+
     yield* title(`Review PR #${payload.pr} (${tier}/${mode})`);
     yield* tags(["work-on-code", "review", tier, mode]);
+    yield* subject(prInfo.url);
 
     const discovery = yield* step(
       "discover-providers",
@@ -703,6 +875,7 @@ workflow(
     const outcome = yield* runVerdictAndLand({
       project: payload.project,
       prNumber: payload.pr,
+      prUrl: prInfo.url,
       worktreePath: payload.worktreePath,
       tier,
       mode,
@@ -714,6 +887,6 @@ workflow(
       fixerChoice,
     });
 
-    return { pr: payload.pr, ...outcome };
+    return { pr: payload.pr, prUrl: prInfo.url, ...outcome };
   }),
 );
