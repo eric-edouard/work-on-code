@@ -9,7 +9,7 @@ import { CODEX_ENV_FLAGS, carries, EFFORTS, gh, isData, isRetargeted, mergedTree
 
 /** Confirm rounds after a full review: with it, at most three review rounds per PR. */
 const MAX_CONFIRMS = 2;
-const DEFAULT_SMALL_FIX_MAX_LINES = 40;
+const SMALL_FIX_MAX_LINES = 40;
 const SMALL_FIX_MODEL = "small-fix";
 
 async function review() {
@@ -152,8 +152,8 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
   if (proof.state !== "failure") {
     throw new Error("the latest review already passed; no small-fix confirm is needed");
   }
-  if (proof.kind === "land") {
-    throw new Error("a failed land review requires a full review, not small-fix");
+  if (proof.kind) {
+    throw new Error(`a failed ${proof.kind} review cannot be cleared by small-fix; run a model confirm or full review`);
   }
   if (proof.reviewed === pr.headRefOid) {
     throw new Error(`HEAD (${pr.headRefOid.slice(0, 8)}) already has a failed review; push a new fix commit first`);
@@ -167,17 +167,8 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
     throw new Error(`the full review report of ${fullSha} is missing on this machine; run review.ts confirm`);
   }
   const fullReport = (await fullReportFile.text()).trim();
-  if (!fullReport) throw new Error(`the full review report of ${fullSha} is empty; run review.ts confirm`);
 
-  // Require a real code change since the latest failed review (prevents re-clearing an unchanged failed confirm).
-  const sinceLatest = mergedTree(dir, proof.reviewed, mergeBase);
-  if (!sinceLatest) throw new Error(`cannot read ${proof.reviewed}; fetch it first`);
-  const latestChanged = run(dir, ["git", "diff", "--name-only", "--no-renames", sinceLatest, pr.headRefOid]);
-  if (!latestChanged || !latestChanged.split("\n").filter(Boolean).some((p) => !isData(p))) {
-    throw new Error(`no new code changes since the failed review at ${proof.reviewed.slice(0, 8)}`);
-  }
-
-  // Measure the cumulative fix since the full review against the fixed 40-line cap.
+  // Measure the fix since the failed full review against the fixed 40-line cap.
   const from = mergedTree(dir, fullSha, mergeBase);
   if (!from) throw new Error(`cannot read ${fullSha}; fetch it first`);
   const nameStatus = run(dir, ["git", "diff", "--name-status", "--no-renames", from, pr.headRefOid]);
@@ -195,7 +186,7 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
   if (addedCode.length) throw new Error(`small-fix refuses newly added code files (${addedCode.join(", ")}): run review.ts confirm`);
   const citesPath = (p: string) =>
     new RegExp(`(?:^|[\\s\`"'(\\[])` + p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + `(?=$|[\\s\`"'):,;\\]])`, "m").test(fullReport);
-  if (changedCodeFiles.length === 0 || !changedCodeFiles.some(citesPath)) {
+  if (!changedCodeFiles.some(citesPath)) {
     throw new Error(`fix touches no exact file path named in the full review report (${changedCodeFiles.join(", ")}): run review.ts confirm`);
   }
   let changedLines = 0;
@@ -205,8 +196,8 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
     if (a === "-" || d === "-") throw new Error(`small-fix refuses binary code change (${path}): run review.ts confirm`);
     changedLines += Number(a) + Number(d);
   }
-  if (changedLines > DEFAULT_SMALL_FIX_MAX_LINES) {
-    throw new Error(`fix diff is ${changedLines} changed code lines (limit ${DEFAULT_SMALL_FIX_MAX_LINES}): run review.ts confirm`);
+  if (changedLines > SMALL_FIX_MAX_LINES) {
+    throw new Error(`fix diff is ${changedLines} changed code lines (limit ${SMALL_FIX_MAX_LINES}): run review.ts confirm`);
   }
   const gitDir = resolve(dir, run(dir, ["git", "rev-parse", "--git-dir"]) ?? ".git");
   const headTree = run(dir, ["git", "rev-parse", "HEAD^{tree}"]);
@@ -215,7 +206,7 @@ async function verifySmallFix(dir: string, pr: Pr, mergeBase: string, reports: s
   if (!headTree || passedTree !== headTree) {
     throw new Error("small-fix requires a passing check bound to HEAD^{tree} (pre-push check records check-passed)");
   }
-  return `small-fix verified (${changedLines}/${DEFAULT_SMALL_FIX_MAX_LINES} changed code lines since ${fullSha.slice(0, 8)}, checks passed)\nVerdict: no debt added`;
+  return `small-fix verified (${changedLines}/${SMALL_FIX_MAX_LINES} changed code lines since ${fullSha.slice(0, 8)}, checks passed)\nVerdict: no debt added`;
 }
 
 /** Refuses a review that would judge nothing new: only the base came in (a retargeted PR excepted: the gate wants it

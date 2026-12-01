@@ -68,8 +68,9 @@ the last step mostly confirms.
 
 ## T3 Code: live visibility
 
-When T3 Code is running locally (`t3 status`), prefer it over invisible headless CLIs so the owner sees live progress on Mac and phone and can pick providers based on current usage:
-- **Single delegated runs** (inventory, plan design/review, watcher, builder): launch visible threads with `t3 thread start <project> "<prompt>" --title "<step>" --provider <instanceId> --model <slug> [--option <effort>] [--worktree <ref> --branch <name>] --wait --json`; send incremental updates (like the watcher's next commit range) to the same thread with `t3 thread send <threadId> "<msg>" --wait --json`. Fall back to raw CLIs (`codex exec`, `claude -p`, `pi`) when T3 is unavailable or outside the Mac.
+When T3 Code is running locally (`t3 status`), prefer it for **writable builder runs** so the owner sees live diffs and progress on Mac and phone:
+- Launch builders with `t3 thread start <project> "<prompt>" --title "<step>" --provider <instanceId> --model <slug> [--option <effort>] [--worktree <ref> --branch <name>] --wait --json` (and send follow-ups with `t3 thread send <threadId> "<msg>" --wait --json`).
+- Because `t3 thread start` does not yet expose read-only sandbox or env-stripping flags (`allow_login_shell=false`, `shell_environment_policy.inherit="core"`, `env -i`), keep **read-only delegates** (plan reviews, watchers, interns, and `review.ts` verdicts) on the sandboxed raw CLIs above (unless launched by a T3 workflow with `interactionMode: "plan"` and scrubbed env). Fall back to raw CLIs when T3 is unavailable or outside the Mac.
 
 ## Signing every step (model provenance)
 

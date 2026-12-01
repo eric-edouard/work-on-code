@@ -787,7 +787,7 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
     }).exitCode,
   ).toBe(0);
 
-  // Refuses small-fix on an unchanged head after a failed confirm (never replaces failure with success on same SHA).
+  // Refuses small-fix after a failed confirm, even after pushing a new small commit.
   const failedConfirm = {
     context: "debt-verdict",
     creator: { login: "reviewer" },
@@ -796,14 +796,19 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
     created_at: "2026-12-01T00:01:00Z",
     id: 2,
   };
+  sh(dir, "echo 'export const a = 3;' > app.ts && git add app.ts");
+  c(dir, "commit -q -m after-confirm");
+  const afterConfirm = sha("HEAD");
+  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
   expect(
-    runSf(fixed, {
+    runSf(afterConfirm, {
       REVIEWED: fixed,
       FULL: fullSha,
       STATUSES: JSON.stringify([[failedConfirm]]),
       FULL_STATUSES: JSON.stringify([[failedFull]]),
+      COMPARE: JSON.stringify({ commits: chain(afterConfirm, fixed, fullSha), files: [{ filename: "app.ts" }] }),
     }).stderr.toString(),
-  ).toContain("already has a failed review");
+  ).toContain("failed confirm review");
   expect(existsSync(posted)).toBe(false);
 
   // Refuses small-fix after a failed land review (requires a full review).
@@ -815,17 +820,13 @@ test("review.ts small-fix skips the LLM confirm on a small tested fix, and respe
     created_at: "2026-12-01T00:01:00Z",
     id: 2,
   };
-  sh(dir, "echo 'export const a = 3;' > app.ts && git add app.ts");
-  c(dir, "commit -q -m after-land");
-  const afterLand = sha("HEAD");
-  writeFileSync(join(dir, ".git", "check-passed"), sha("HEAD^{tree}"));
   expect(
-    runSf(afterLand, {
+    runSf(afterConfirm, {
       REVIEWED: fixed,
       FULL: fullSha,
       STATUSES: JSON.stringify([[failedLand]]),
       FULL_STATUSES: JSON.stringify([[failedFull]]),
-      COMPARE: JSON.stringify({ commits: chain(afterLand, fixed, fullSha), files: [{ filename: "app.ts" }] }),
+      COMPARE: JSON.stringify({ commits: chain(afterConfirm, fixed, fullSha), files: [{ filename: "app.ts" }] }),
     }).stderr.toString(),
   ).toContain("failed land review");
 

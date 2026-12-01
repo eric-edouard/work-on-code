@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { gh, PR_FIELDS, type Pr, proofOf, run, verdictOf } from "./gate";
 
 const [pr, ...areas] = process.argv.slice(2);
-const dir = process.env.LAND_DIR || process.cwd();
+const dir = process.cwd();
 function fail(why: string, code = 1): never {
   console.error(`land: ${why}`);
   process.exit(code);

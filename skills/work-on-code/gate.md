@@ -80,8 +80,8 @@ review merged with the head's base, any size), with `verdict-confirm.md` and the
 review's report, which a full run keeps in `<git common dir>/work-on-code/<sha>.md`. Its status reads
 `confirm <verdict> | …`, and the gate pairs it with the nearest full status behind it: the policy's model and effort
 bind that full review and any model confirm alike (a confirm judges fixes of any size), both must name the PR's base, and
-`land.ts`'s base round starts from the full review's base (a land review's, after one). For small, tested Blocking fixes in repos without an explicit `.work-on-code.json` reviewer policy (a new code change
-since the latest failed review, at most 40 cumulative changed non-data lines since the full review, no newly added code
+`land.ts`'s base round starts from the full review's base (a land review's, after one). For small, tested Blocking fixes in repos without an explicit `.work-on-code.json` reviewer policy directly after a
+failed full review (never after a failed confirm or land review; at most 40 changed non-data lines, no newly added code
 files, touching an exact file path cited in the saved full review report, and `<git dir>/check-passed` matching
 `HEAD^{tree}`), `review.ts <checkout> <pr> small-fix` skips the LLM confirm and posts
 `confirm no debt added | small-fix none | …`. At most two confirms follow a full review (three
