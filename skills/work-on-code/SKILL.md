@@ -36,14 +36,15 @@ catches real bugs without trapping ordinary work in multi-round confirm loops.
 ## Models: zero hardcoded slugs, live usage & cross-provider review
 
 - **Never hardcode a model slug anywhere.** Discover live models from the active provider (T3 `model-manifest.json` +
-  `usage-model-rates.json`, `codex debug models`, or `claude --help`) and map them to four ranks:
-  **frontier** › **senior** › **junior** › **intern** (skipping Haiku and vision/computer-use models).
+  `usage-model-rates.json`, `codex debug models`, `claude --help`, or `agy models`) and map them to four ranks:
+  **frontier** › **senior** › **junior** › **intern** (skipping Haiku, orchestrator, and vision/computer-use models).
 - **Per-user picks** live in `~/.agents/work-on-code.json` (by rank, never model slug; optional `pi` picks are the only
   place a model id is named). Keep raw CLI safety flags when invoking outside T3: `codex exec` needs
   `-c allow_login_shell=false -c 'shell_environment_policy.inherit="core"' </dev/null` and `-s read-only|workspace-write`
-  (or `danger-full-access` when `codexBuildSandbox` sets it); `pi` runs under `env -i`.
+  (or `danger-full-access` when `codexBuildSandbox` sets it); `pi` runs under `env -i`; `agy` reviews run under `env -i`
+  with `--sandbox --disable-slash-commands` and read-only deny permissions.
 - **Cross-provider review:** always run `review.ts` on a **different provider** than the builder when two review-capable
-  providers (`claude`, `codex`) are available. Never burn heavily loaded `codex` frontier (`astra`) by default — use
+  providers (`claude`, `codex`, `agy`) are available. Never burn heavily loaded `codex` frontier (`astra`) by default — use
   `medium` effort on a fresh cross-provider `senior`/`junior` model (reserve `high` strictly for Strict PRs).
 - **Initial session prompt (3 plain-English propositions):** before planning or delegating, check configured CLIs are
   ready (`command -v`, `codex login status`, `pi --list-models`), read live 24h/7d subscription usage (from
@@ -106,8 +107,8 @@ Net lines: expected +a / −d
 1. **Push once** (the repo's pre-push hook runs the deterministic check). Never merge `main` mid-review except on a real
    conflict.
 2. **Run one fresh cross-provider review** from outside the checkout:
-   - Default (advisory): `cd ~ && bun ~/.agents/skills/work-on-code/review.ts <checkout> <pr> <codex|claude> <model> medium`
-   - Strict (blocking): `cd ~ && bun ~/.agents/skills/work-on-code/review.ts <checkout> <pr> --strict <codex|claude> <model> high`
+   - Default (advisory): `cd ~ && bun ~/.agents/skills/work-on-code/review.ts <checkout> <pr> <codex|claude|agy> <model> medium`
+   - Strict (blocking): `cd ~ && bun ~/.agents/skills/work-on-code/review.ts <checkout> <pr> --strict <codex|claude|agy> <model> high`
 3. **Act on findings:**
    - **Default track:** fix real bugs found, run tests, push, write `## Debt verdict` to the PR body, and **land — no
      confirm loop.**

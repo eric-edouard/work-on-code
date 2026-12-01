@@ -242,15 +242,18 @@ function pickCrossProviderReviewer(
   isConfirm: boolean,
   preferredInstanceId?: string,
   baseReviewerPolicy?: { models: string[]; effort: string },
-): { instanceId: string; cli: "codex" | "claude"; model: string; effort: string } {
-  const reviewable = providers.filter((p) => (p.driver === "claudeAgent" || p.driver === "codex") && Boolean(p.ranks.frontier));
+): { instanceId: string; cli: "codex" | "claude" | "agy"; model: string; effort: string } {
+  const reviewable = providers.filter(
+    (p) => (p.driver === "claudeAgent" || p.driver === "codex" || p.driver === "antigravity") && Boolean(p.ranks.frontier),
+  );
   const defaultEffort = isConfirm ? "medium" : strict ? "high" : "medium";
   const rank: Rank = isConfirm ? "junior" : strict ? "senior" : "junior";
 
   if (baseReviewerPolicy) {
     const model = baseReviewerPolicy.models[0]!;
-    const cli: "claude" | "codex" = model.startsWith("claude") ? "claude" : "codex";
-    const match = reviewable.find((p) => p.driver === (cli === "claude" ? "claudeAgent" : "codex"));
+    const cli: "claude" | "codex" | "agy" = model.startsWith("claude") ? "claude" : model.startsWith("gemini") ? "agy" : "codex";
+    const driver = cli === "claude" ? "claudeAgent" : cli === "agy" ? "antigravity" : "codex";
+    const match = reviewable.find((p) => p.driver === driver);
     return { instanceId: match?.instanceId ?? cli, cli, model, effort: maxEffort(defaultEffort, baseReviewerPolicy.effort) };
   }
 
@@ -259,10 +262,10 @@ function pickCrossProviderReviewer(
   const chosen = preferred ?? cross[0] ?? reviewable[0];
   if (!chosen) {
     const fallbackSlug = readCodexLiveSlugs()[1] ?? readCodexLiveSlugs()[0] ?? "";
-    if (!fallbackSlug) throw new Error("no review-capable CLI (claude or codex) available");
+    if (!fallbackSlug) throw new Error("no review-capable CLI (claude, codex, or agy) available");
     return { instanceId: "codex", cli: "codex", model: fallbackSlug, effort: defaultEffort };
   }
-  const cli: "codex" | "claude" = chosen.driver === "claudeAgent" ? "claude" : "codex";
+  const cli: "codex" | "claude" | "agy" = chosen.driver === "claudeAgent" ? "claude" : chosen.driver === "antigravity" ? "agy" : "codex";
   const picks = readJsonSafe(PICKS_FILE) as Record<string, { cli?: string; as?: Rank; effort?: string }> | null;
   const userPick = picks?.[rank];
   const targetRank: Rank = userPick?.cli === cli && userPick.as && (strict || userPick.as !== "frontier") ? userPick.as : rank;
