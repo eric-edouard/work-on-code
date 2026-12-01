@@ -618,10 +618,11 @@ console.log(JSON.stringify({ is_error: false, result: "Verdict: no debt added", 
   sh(dir, `git checkout -q -b clean ${base} && echo c > clean.ts && git add clean.ts && ${git} commit -qm clean && git checkout -q pr && ${git} merge -q --no-edit clean`);
   expect(again(sha("HEAD"), { REVIEW_FULL_AGAIN: "the user asked" }, sha("clean")).stderr.toString()).toContain("only main came in");
   expect(again(sha("HEAD"), {}, sha("clean"), ["confirm"]).stderr.toString()).toContain("only main came in");
+  expect(existsSync(posted)).toBe(false);
   // Retargeted: only the new base came in, yet the gate needs a full review on it.
   expect(again(sha("HEAD"), { STATUSES: JSON.stringify([[{ ...reviewedFull, description: reviewedFull.description.replace("main@", "parent@") }]]) }, sha("clean")).exitCode).toBe(0);
+  expect(readFileSync(posted, "utf8")).toContain(`main@${sha("clean")}`);
   unlinkSync(posted);
-  expect(existsSync(posted)).toBe(false);
   sh(dir, `git reset -q --hard ${head}`);
   expect(Bun.spawnSync(["bun", join(import.meta.dir, "review.ts"), dir, "7", "codex", "gpt-review"], {
     cwd: root, env: fakeGh({ RATE: "3 1800000000", PR_VIEW: JSON.stringify({ ...prView, baseRefOid: base, headRefOid: head }), POSTED: posted }),
