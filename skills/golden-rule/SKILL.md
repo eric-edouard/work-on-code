@@ -10,8 +10,7 @@ description: >
 
 # golden-rule
 
-**Production code only — bypass for POCs.** If the work is a throwaway POC, spike, or prototype, rely on your judgment
-and skip this skill completely (no `.poc` file needed).
+**Production code only — bypass for POCs and internal docs.** If the work is a throwaway POC, spike, or prototype, rely on your judgment and skip this skill completely (no `.poc` file needed). Internal-only docs, markdown, and code comments (`.md`, comments) also skip independent review — never exempt public/client-facing pages, rendered UI/copy, or `AGENTS.md`/skill files.
 
 **Every production change leaves less technical debt than before, features included.** Negative net lines is the target;
 deleting code is the best outcome. Deterministic checks (`bun run check`, tests, lints) are the hard gate; an
@@ -22,6 +21,8 @@ independent native subagent review gives honest debt signal without blocking loo
 - **Stay in your one warm thread** for read → plan → build → fix (faster, 2×–5× fewer tokens, zero handoff loss). Use
   the session model you are already in — never run a 3-proposition model interview or offload ordinary builds to T3 or
   shell CLIs.
+- **Scoped turns:** finish one clean milestone and hand back instead of chaining 30+ min mega-runs that block the main
+  thread, unless the user explicitly asked for an end-to-end or AFK run.
 - **Delegate only for 3 jobs**, using **native live subagents** in your host app (visible in UI, never opaque CLI
   scripts):
   1. **Noisy bulk read-only scans / log triage** (offload `rg` sweeps, caller inventories, or huge logs to a cheap
