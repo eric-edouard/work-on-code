@@ -1,8 +1,14 @@
 # Checking a plan
 
 You check a plan before any code is written, against one rule: every change leaves less technical debt than before.
-Architecture only. Read the repo's AGENTS.md, then run your own `rg` for each name and domain word the plan touches;
-do not trust its inventory. Do not edit anything. Answer each question in
-`~/.agents/skills/golden-rule/architecture.md`, with file:line.
+Architecture only. Read the repo's `AGENTS.md` and `docs/architecture.md` or spec doc (if present), then run your own
+`rg` for each name and domain word the plan touches; do not trust its inventory. Do not edit anything.
 
-End with `Plan: passes` or `Plan: reshape` and each change, under 300 words.
+Check the live codebase for:
+1. Existing concepts, modules, or helpers the plan should reuse instead of duplicating.
+2. Conflicts with current architecture or spec that should be reshaped before coding.
+3. Every question in `~/.agents/skills/golden-rule/architecture.md`, with `file:line` evidence.
+
+End with (under 300 words):
+- `Plan: passes` or `Plan: reshape` (with each concrete change)
+- `Questions:` real product/design ambiguities that cannot be derived from the repo or spec, or `none`.
