@@ -44,7 +44,7 @@ independent native subagent review gives honest debt signal without blocking loo
 
 | | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `{"strict": ["glob/..."]}` paths; `"design"` globs skip review) |
 |---|---|---|
-| **Plan** | 1-line `## Debt plan` (shape + deletes); non-trivial features / multi-issue batches also run a fresh independent `plan-review.md` subagent (skip for `trivial` / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` subagent |
+| **Plan** | 1-line `## Debt plan` (shape + deletes); non-trivial features / multi-issue batches also run a fresh independent `plan-review.md` subagent (skip for trivial / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` subagent |
 | **Build** | Same warm thread (sign commits with `Agent-Model` trailer) | Same warm thread (sign commits with `Agent-Model` trailer) |
 | **Tests** | Fast tests on core logic; run UI/scripts to verify | Full regression coverage on every strict path |
 | **Review** | 1 fresh independent native subagent (`verdict-review.md`) | 1 fresh independent native subagent (`verdict-review.md`, strongest available model) |
