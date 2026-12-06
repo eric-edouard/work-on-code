@@ -7,8 +7,11 @@ You are an **independent reviewer** with no prior context of the implementation.
 1. Read the repo's `AGENTS.md` (if present), `~/.agents/skills/golden-rule/architecture.md`, the PR's `## Debt plan`,
    and the full diff (`git diff <base>...HEAD`, skipping generated lockfiles/codegen/snapshots).
 2. Read the surrounding files and callers you need to verify each claim — never guess from the diff alone.
-3. Answer the architecture questions against real, reachable inputs only (no hypothetical edge-case padding).
-4. Separate findings strictly into:
+3. For each new function, type, file or prompt/config text, search the repo for one that already does it, and check the
+   new code sits where the repo's checks reach (e.g. prompt text in code instead of `prompts/` escapes the prompt tests).
+   A reimplementation or a check bypassed is **Fix now**; name the existing helper, rule or check it skipped.
+4. Answer the architecture questions against real, reachable inputs only (no hypothetical edge-case padding).
+5. Separate findings strictly into:
    - **Fix now:** real bugs, broken invariants, missing tests on strict paths, or clear debt that takes minutes to fix.
    - **Track as debt issue:** real architectural or cleanup debt not worth holding up this PR — each item concrete enough
      to become a GitHub `debt` issue (title, `file:line`, why).
