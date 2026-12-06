@@ -3,9 +3,9 @@ name: golden-rule
 description: >
   Production code discipline under one rule: every change leaves less technical debt than before. Read before planning,
   writing, fixing, reviewing, or merging production code (bypass for POCs, throwaway spikes, or prototypes by judgment —
-  no marker file needed). Single-thread-first: one warm thread owns read → plan → build → fix; independent native
-  subagent review produces debt reduced or debt added + tracked debt issues (no gating hooks, no confirm loops). For
-  AFK T3 workflows or multi-provider orchestration, invoke orchestrate-code explicitly.
+  no marker file needed). Single-thread-first: one warm thread owns read → plan → build → fix; an independent
+  reviewer produces debt reduced or debt added + tracked debt issues (no gating hooks, no confirm loops). For
+  AFK T3 workflows or multi-provider builds, invoke orchestrate-code explicitly.
 ---
 
 # golden-rule
@@ -14,7 +14,7 @@ description: >
 
 **Every production change leaves less technical debt than before, features included.** Negative net lines is the target;
 deleting code is the best outcome. Deterministic checks (`bun run check`, tests, lints) are the hard gate; an
-independent native subagent review gives honest debt signal without blocking loops.
+independent reviewer gives honest debt signal without blocking loops.
 
 ## Single-thread-first (default)
 
@@ -23,17 +23,15 @@ independent native subagent review gives honest debt signal without blocking loo
   shell CLIs.
 - **Scoped turns:** finish one clean milestone and hand back instead of chaining 30+ min mega-runs that block the main
   thread, unless the user explicitly asked for an end-to-end or AFK run.
-- **Delegate only for 3 jobs**, using **native live subagents** in your host app (visible in UI, never opaque CLI
-  scripts):
+- **Delegate only for 3 jobs**, using **live subagents** in your host app (visible in UI, never opaque CLI scripts;
+  native subagents for jobs 1–2, cross-provider when available for job 3):
   1. **Noisy bulk read-only scans / log triage** (offload `rg` sweeps, caller inventories, or huge logs to a cheap
      `intern` / fast subagent so the main thread stays lean).
   2. **True parallel independent fan-out** (N unrelated files, modules, or repos at once).
   3. **Fresh independent review** — **zero context of the implementation**: prefer a **cross-provider** reviewer when
      available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
      the git diff range, the PR's `## Debt plan`, `architecture.md`, and `verdict-review.md` (or `plan-review.md`).
-     Role-fit hint: 1M-context models (e.g. Gemini 4 Neon `high`) excel on large diffs/monorepo structure; strongest
-     reasoning models (e.g. Claude Opus 5.5) excel on deep logic and strict-track verification.
-- For AFK T3 durable workflows or multi-provider routing, invoke the opt-in `orchestrate-code` skill explicitly.
+- For AFK T3 durable workflows or multi-provider builds, invoke the opt-in `orchestrate-code` skill explicitly.
 
 ## Before coding
 
@@ -47,10 +45,10 @@ independent native subagent review gives honest debt signal without blocking loo
 
 | | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `{"strict": ["glob/..."]}` paths; `"design"` globs skip review) |
 |---|---|---|
-| **Plan** | 1-line `## Debt plan` (shape + deletes); non-trivial features / multi-issue batches also run a fresh independent `plan-review.md` subagent (skip for trivial / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` subagent |
+| **Plan** | 1-line `## Debt plan` (shape + deletes); non-trivial features / multi-issue batches also run a fresh independent `plan-review.md` reviewer (skip for trivial / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` reviewer |
 | **Build** | Same warm thread (sign commits with `Agent-Model` trailer) | Same warm thread (sign commits with `Agent-Model` trailer) |
 | **Tests** | Fast tests on core logic; run UI/scripts to verify | Full regression coverage on every strict path |
-| **Review** | 1 fresh independent cross-provider reviewer (`verdict-review.md`; fallback: native subagent) | 1 fresh independent cross-provider reviewer (`verdict-review.md`, `high` effort / strongest model) |
+| **Review** | 1 fresh independent cross-provider reviewer (`verdict-review.md`; fallback: native subagent) | 1 fresh independent cross-provider reviewer (`verdict-review.md`, strongest available model; fallback: native subagent) |
 
 ## Plan & signing
 
