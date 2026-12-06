@@ -28,8 +28,11 @@ independent native subagent review gives honest debt signal without blocking loo
   1. **Noisy bulk read-only scans / log triage** (offload `rg` sweeps, caller inventories, or huge logs to a cheap
      `intern` / fast subagent so the main thread stays lean).
   2. **True parallel independent fan-out** (N unrelated files, modules, or repos at once).
-  3. **Fresh independent review** — **zero context of the implementation**: pass only the git diff range, the PR's
-     `## Debt plan`, `architecture.md`, and `verdict-review.md` (or `plan-review.md`).
+  3. **Fresh independent review** — **zero context of the implementation**: prefer a **cross-provider** reviewer when
+     available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
+     the git diff range, the PR's `## Debt plan`, `architecture.md`, and `verdict-review.md` (or `plan-review.md`).
+     Role-fit hint: 1M-context models (e.g. Gemini 4 Neon `high`) excel on large diffs/monorepo structure; strongest
+     reasoning models (e.g. Claude Opus 5.5) excel on deep logic and strict-track verification.
 - For AFK T3 durable workflows or multi-provider routing, invoke the opt-in `orchestrate-code` skill explicitly.
 
 ## Before coding
@@ -47,7 +50,7 @@ independent native subagent review gives honest debt signal without blocking loo
 | **Plan** | 1-line `## Debt plan` (shape + deletes); non-trivial features / multi-issue batches also run a fresh independent `plan-review.md` subagent (skip for trivial / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` subagent |
 | **Build** | Same warm thread (sign commits with `Agent-Model` trailer) | Same warm thread (sign commits with `Agent-Model` trailer) |
 | **Tests** | Fast tests on core logic; run UI/scripts to verify | Full regression coverage on every strict path |
-| **Review** | 1 fresh independent native subagent (`verdict-review.md`) | 1 fresh independent native subagent (`verdict-review.md`, strongest available model) |
+| **Review** | 1 fresh independent cross-provider reviewer (`verdict-review.md`; fallback: native subagent) | 1 fresh independent cross-provider reviewer (`verdict-review.md`, `high` effort / strongest model) |
 
 ## Plan & signing
 
@@ -73,8 +76,8 @@ Agent-Step: build | fix-1
 ## Review, track debt & merge
 
 1. **Push branch & open PR** (the repo's `.githooks/pre-push` / CI runs deterministic checks).
-2. **Spawn one fresh independent native subagent** (read-only, **no implementation context** — do not summarize your
-   reasoning or justify choices). Give it only:
+2. **Spawn one fresh independent reviewer** (prefer cross-provider when available, fallback to native read-only
+   subagent; **no implementation context** — do not summarize your reasoning or justify choices). Give it only:
    - The repo checkout path and `git diff <base>...HEAD`
    - The PR's `## Debt plan`
    - Instructions to read `~/.agents/skills/golden-rule/verdict-review.md` and
