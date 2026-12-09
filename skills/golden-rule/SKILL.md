@@ -58,7 +58,7 @@ Every plan ends with `## Debt plan` (copied into the PR description; delete `PLA
 ```
 ## Debt plan
 Track: default | strict (<trigger>)
-Signed: <provider>/<model> (effort: <effort>)
+Signed: <provider>/<model> (effort: <effort>), thread: <T3 thread title>
 Inventory: <Default: 1-line summary | Strict: file:line + rg ran>
 Shape: where the one source of truth lives and what simplifies first
 State: <each new piece of state and its owner, or "none">
@@ -69,8 +69,11 @@ Net lines: expected +a / −d
 End every build/fix commit message with standard git trailers (blank line before them):
 ```
 Agent-Model: <provider>/<model> (effort: <effort>)
+Agent-Thread: <T3 thread title>
 Agent-Step: build | fix-1
 ```
+
+In T3 (`$T3CODE_THREAD_ID` set), `t3_thread_read` on that id gives the title; elsewhere drop the thread parts.
 
 ## Review, track debt & merge
 
