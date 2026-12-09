@@ -79,7 +79,7 @@ if __name__ == "__main__":
 
     prs = [r for r in runs if r.get("event") in ("pr", "workflow")]
     if prs:
-        print("\ngolden-rule / orchestrate-code events by app:")
+        print("\ngolden-rule events by app:")
         for app, cnt in Counter(r.get("app", "unknown") for r in prs).most_common():
             print(f"  {cnt:5d}  {app}")
         verdicts = Counter(r.get("verdict", "unknown") for r in prs)
