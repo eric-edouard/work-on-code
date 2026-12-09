@@ -9,7 +9,9 @@ produce, or one crossing a trust boundary; hardening against any other is lines 
 
 1. Will any rule or computation be decided in two places (a second place that *composes* shared pieces differently
    counts), or is there a second way of doing what the codebase already does?
-2. Is a rename or migration left half-done (an old name, path, caller or doc still alive)?
+2. Is a rename or migration left half-done (an old name, path, caller or doc still alive), or an adapter between an
+   old and a new model kept so callers needn't move? It lives only with an open issue (and a retiring entry when the
+   repo has one).
 3. Is any state copied instead of derived, or a magic value (a sentinel date, an empty string, a -1) instead of its own
    field or type?
 4. Does any new type, object or module do more than one job (name each job)?
