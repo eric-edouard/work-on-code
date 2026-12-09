@@ -102,10 +102,15 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
 
 ## Filing debt
 
-Each debt item (title, `file:line`, why) goes where the project tracks work: on board.madworks.ai when
-`python3 -I ~/.agents/skills/golden-rule/board-debt.py` prints a project key (file it with
-`board-debt.py "<title>" "<body>"`), else a GitHub issue labeled `debt`. Every follow-up, out-of-scope, not-done or
-next-step line in a PR body is its own debt item, linked in `Tracked issues:`; a parent epic is never the tracker.
+Each debt item goes where the project tracks work, and works the same either way:
+- **Where:** on board.madworks.ai when `python3 -I ~/.agents/skills/golden-rule/board-debt.py` prints a project key
+  (file with `board-debt.py "<title>" "<body>"`), else a GitHub issue labeled `debt` (`gh issue create -l debt`).
+- **What:** a title, then a body with `file:line`, why, and the link of the PR it came from; both get the `debt` label.
+- **Tracked:** the printed link goes in the PR's `Tracked issues:`.
+- **Closed:** the PR that fixes it says `Closes #N` (GitHub) or `Closes <KEY-N>` (board); merging closes it.
+
+Every follow-up, out-of-scope, not-done or next-step line in a PR body is its own debt item; a parent epic is never the
+tracker.
 
 ## Telemetry
 
