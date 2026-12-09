@@ -5,7 +5,7 @@ description: >
   writing, fixing, reviewing, or merging production code (bypass for POCs, throwaway spikes, or prototypes by judgment —
   no marker file needed). Single-thread-first: one warm thread owns read → plan → build → fix; an independent
   reviewer produces debt reduced or debt added + tracked debt issues (no confirm loops; the repo's merge door checks
-  the verdict). For AFK T3 workflows or multi-provider builds, invoke orchestrate-code explicitly.
+  the verdict). Work spanning several PRs: big-code-work.
 ---
 
 # golden-rule
@@ -32,14 +32,15 @@ independent reviewer gives honest debt signal without blocking loops.
      available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
      the git diff range and HEAD sha, the PR's `## Debt plan` (and parent issue `#N` if any), `architecture.md`, and
      `verdict-review.md` (or `plan-review.md`).
-- For AFK T3 durable workflows or multi-provider builds, invoke the opt-in `orchestrate-code` skill explicitly.
+- Work spanning several PRs: the `big-code-work` skill when installed (one orchestrator, a warm builder per PR, each
+  PR run under this skill).
 
 ## Before coding
 
 - Read the area, its callers, and its data end to end. State assumptions; if a request reads two ways, ask.
 - Before bolting a feature on, ask what shape makes it *and* existing code simpler, and restructure first.
 - Verdict on the foundation: **sound** (smallest clean diff), **shaky** (fix foundation first — no behavior flags,
-  duplicated logic, synced copies, or timeouts hiding races), or **wrong** (propose rebuilding or file a `debt` issue).
+  duplicated logic, synced copies, or timeouts hiding races), or **wrong** (propose rebuilding or file a debt item, see **Filing debt**).
 - When adding a function, type, module, or concept, read `architecture.md` first.
 
 ## Two tracks
@@ -58,7 +59,7 @@ Every plan ends with `## Debt plan` (copied into the PR description; delete `PLA
 ```
 ## Debt plan
 Track: default | strict (<trigger>)
-Signed: <provider>/<model> (effort: <effort>), thread: <T3 thread title>
+Signed: <provider>/<model> (effort: <effort>), thread: <T3 thread title> (<thread id>)
 Inventory: <Default: 1-line summary | Strict: file:line + rg ran>
 Shape: where the one source of truth lives and what simplifies first
 State: <each new piece of state and its owner, or "none">
@@ -69,11 +70,11 @@ Net lines: expected +a / −d
 End every build/fix commit message with standard git trailers (blank line before them):
 ```
 Agent-Model: <provider>/<model> (effort: <effort>)
-Agent-Thread: <T3 thread title>
+Agent-Thread: <thread id> (<T3 thread title>)
 Agent-Step: build | fix-1
 ```
 
-In T3 (`$T3CODE_THREAD_ID` set), `t3_thread_read` on that id gives the title; elsewhere drop the thread parts.
+In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the title; outside T3 drop the thread parts.
 
 ## Review, track debt & merge
 
@@ -81,30 +82,35 @@ In T3 (`$T3CODE_THREAD_ID` set), `t3_thread_read` on that id gives the title; el
 2. **Spawn one fresh independent reviewer** (prefer cross-provider when available, fallback to native read-only
    subagent; **no implementation context** — do not summarize your reasoning or justify choices). Give it only:
    - The repo checkout path, `git diff <base>...HEAD`, and the reviewed HEAD sha (`git rev-parse HEAD`)
-   - The PR's `## Debt plan` (and the parent issue if the PR says `Part of` / `Closes #N`)
+   - The PR's url and `## Debt plan` (and the parent issue if the PR says `Part of` / `Closes #N`)
    - Instructions to read `~/.agents/skills/golden-rule/verdict-review.md` and
      `~/.agents/skills/golden-rule/architecture.md`
-3. **Act on the review (no confirm loop):**
-   - Fix real bugs (`Fix now`) in your warm thread, re-run deterministic checks, and push.
-   - File any remaining technical debt (`Track as debt issue`) as GitHub issues labeled `debt` (with file:line and why)
-     and link them in `## Debt verdict`. Every follow-up, out-of-scope, not-done or next-step line in a PR body is its
-     own open issue linked there; a parent epic or a later lane is never the tracker.
+   It posts the PR's `## Debt verdict`, files the debt items, and either fixes the small Fix-now items itself or hands
+   them back. Stay idle (no commits) until it reports.
+3. **Act on what it hands back (no confirm loop):**
+   - Fix the handed-back `Fix now` items in your warm thread, re-run deterministic checks, push, and add them to
+     `Fixes after review:`.
    - If `Compound:` names a repeatable bug class a fast lint, test, or one-line `AGENTS.md` rule catches in seconds, add
-     it or file a `compound` issue.
-4. **Write `## Debt verdict`** in the PR description:
-   `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; re-review after any later push), `Epic:`,
-   `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`, `Tracked issues:`,
-   `Fixes after review:`, `Compound:`. An orchestrator never shortens it; a "PASS" or "LGTM" is no verdict.
+     it or file it as a debt item.
+4. **`## Debt verdict`** fields: `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; re-review after any
+   later push), `Epic:`, `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
+   `Tracked issues:`, `Fixes after review:`, `Compound:`. Nobody shortens it; a "PASS" or "LGTM" is no verdict.
 5. **Log & merge:** append one cross-app telemetry line with
    `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
    merge through the repo's merge door when it has one (it checks the verdict), else
-   `gh pr merge --match-head-commit <sha>`, and sweep merged worktrees (`worktree-sweep.sh`). An epic closes only
-   through the repo's close door when it has one (else only with every box ticked); the thread that ran it never
-   reviews its train or closes it.
+   `gh pr merge --match-head-commit <sha>`. An epic closes only through the repo's close door when it has one (else
+   only with every box ticked).
+
+## Filing debt
+
+Each debt item (title, `file:line`, why) goes where the project tracks work: on board.madworks.ai when
+`python3 -I ~/.agents/skills/golden-rule/board-debt.py` prints a project key (file it with
+`board-debt.py "<title>" "<body>"`), else a GitHub issue labeled `debt`. Every follow-up, out-of-scope, not-done or
+next-step line in a PR body is its own debt item, linked in `Tracked issues:`; a parent epic is never the tracker.
 
 ## Telemetry
 
-All `golden-rule` and `orchestrate-code` runs append structured JSONL (`at`, `app`, `event`, `pr`, `track`, `model`,
+All `golden-rule` runs append structured JSONL (`at`, `app`, `event`, `pr`, `track`, `model`,
 `verdict`, `issues`, `net`, `seconds`) to `~/.agents/work-on-code-runs.jsonl` (`0600`), automatically tagging the host
 app (`antigravity`, `claude-code`, `codex`, `t3`, `opencode`, `pi`, `shell`). Analyze anytime with
 `python3 -I ~/.agents/skills/golden-rule/audit.py [days] [project]`.

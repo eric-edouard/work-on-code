@@ -6,7 +6,8 @@ than before.** Bypassed by AI judgment for POCs, throwaway spikes, or prototypes
 - **Single-thread-first:** one warm thread owns read → plan → build → fix.
 - **Native independent review:** one fresh native subagent (zero implementation context) checks the diff against
   `architecture.md` and `verdict-review.md`, outputting **`Verdict: debt reduced`** or **`Verdict: debt added`** +
-  concrete bugs to fix now and remaining debt to track as GitHub `debt` issues.
+  concrete bugs to fix now and remaining debt filed as debt items (board.madworks.ai for board projects, else GitHub
+  `debt` issues). After posting its verdict, the reviewer fixes small mechanical items itself (`review-fix.md`).
 - **Zero gating hooks, zero review scripts, zero confirm loops:** deterministic checks (`bun run check`, `bun test`,
   CI) are the hard gate.
 - **Cross-app telemetry:** `log.ts` appends owner-only JSONL to `~/.agents/work-on-code-runs.jsonl` with auto-detected

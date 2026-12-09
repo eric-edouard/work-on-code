@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Cross-app telemetry logger for golden-rule and orchestrate-code.
+// Cross-app telemetry logger for golden-rule.
 // Writes one owner-only (0600) JSONL line to ~/.agents/work-on-code-runs.jsonl with auto-detected host app.
 import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
