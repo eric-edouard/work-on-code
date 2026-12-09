@@ -30,8 +30,7 @@ independent reviewer gives honest debt signal without blocking loops.
   2. **True parallel independent fan-out** (N unrelated files, modules, or repos at once).
   3. **Fresh independent review** — **zero context of the implementation**: prefer a **cross-provider** reviewer when
      available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
-     the git diff range and HEAD sha, the PR's `## Debt plan` (and parent issue `#N` if any), `architecture.md`, and
-     `verdict-review.md` (or `plan-review.md`).
+     what **Review** step 2 lists (`plan-review.md` instead of `verdict-review.md` for a plan).
 - Work spanning several PRs: the `big-code-work` skill when installed (one orchestrator, a warm builder per PR, each
   PR run under this skill).
 
