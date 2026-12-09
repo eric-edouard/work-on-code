@@ -31,6 +31,8 @@ independent reviewer gives honest debt signal without blocking loops.
   3. **Fresh independent review** — **zero context of the implementation**: prefer a **cross-provider** reviewer when
      available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
      what **Review** step 2 lists (`plan-review.md` instead of `verdict-review.md` for a plan).
+- **No swarms:** never a Workflow, a second reviewer on the same plan or PR, or more than 4 concurrent builders unless
+  the user asks.
 - Work spanning several PRs: the `big-code-work` skill when installed (one orchestrator, a warm builder per PR, each
   PR run under this skill).
 
@@ -41,6 +43,10 @@ independent reviewer gives honest debt signal without blocking loops.
 - Verdict on the foundation: **sound** (smallest clean diff), **shaky** (fix foundation first — no behavior flags,
   duplicated logic, synced copies, or timeouts hiding races), or **wrong** (propose rebuilding or file a debt item, see **Filing debt**).
 - When adding a function, type, module, or concept, read `architecture.md` first.
+- **PR size:** batch related changes by area, but split when a PR would run more than ~100 changed test files or ~1,500
+  hand-written diff lines. Decide it from the plan's inventory; recheck after the first commit (`git diff --stat`, the
+  changed tests) and split at a seam into stacked PRs if over. Mechanical sweeps (rename, format, codemod) go alone, in a
+  PR whose description holds the script that made them.
 
 ## Two tracks
 
