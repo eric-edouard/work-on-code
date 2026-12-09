@@ -10,8 +10,10 @@ You are an **independent reviewer** with no prior context of the implementation.
 3. For each new function, type, file or prompt/config text, search the repo for one that already does it, and check the
    new code sits where the repo's checks reach (e.g. prompt text in code instead of `prompts/` escapes the prompt tests).
    A reimplementation or a check bypassed is **Fix now**; name the existing helper, rule or check it skipped.
-4. Answer the architecture questions against real, reachable inputs only (no hypothetical edge-case padding).
-5. Separate findings strictly into:
+4. If the PR says Part of / Closes #N, read #N and list each acceptance item this PR claims and each still open;
+   "finishes #N" with any item open is **Fix now**.
+5. Answer the architecture questions against real, reachable inputs only (no hypothetical edge-case padding).
+6. Separate findings strictly into:
    - **Fix now:** real bugs, broken invariants, missing tests on strict paths, or clear debt that takes minutes to fix.
    - **Track as debt issue:** real architectural or cleanup debt not worth holding up this PR — each item concrete enough
      to become a GitHub `debt` issue (title, `file:line`, why).
@@ -21,6 +23,9 @@ You are an **independent reviewer** with no prior context of the implementation.
 List `## Fix now` and `## Track as debt issue` (or `none`), then end with these exact fields (one per line):
 
 ```
+Reviewed-by: <provider>/<model>
+Head: <sha you reviewed>
+Epic: n/a | #N open: <items> | #N complete
 Plan: matched | drifted (<why>)
 Net lines: +a / −d
 Debt reduced: <what got simpler/deleted, or none>

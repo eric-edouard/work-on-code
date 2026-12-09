@@ -4,7 +4,7 @@ description: >
   Production code discipline under one rule: every change leaves less technical debt than before. Read before planning,
   writing, fixing, reviewing, or merging production code (bypass for POCs, throwaway spikes, or prototypes by judgment —
   no marker file needed). Single-thread-first: one warm thread owns read → plan → build → fix; an independent
-  reviewer produces debt reduced or debt added + tracked debt issues (no gating hooks, no confirm loops). For
+  reviewer produces debt reduced or debt added + tracked debt issues (no confirm loops; the repo's merge door checks the verdict). For
   AFK T3 workflows or multi-provider builds, invoke orchestrate-code explicitly.
 ---
 
@@ -83,15 +83,19 @@ Agent-Step: build | fix-1
 3. **Act on the review (no confirm loop):**
    - Fix real bugs (`Fix now`) in your warm thread, re-run deterministic checks, and push.
    - File any remaining technical debt (`Track as debt issue`) as GitHub issues labeled `debt` (with file:line and why)
-     and link them in `## Debt verdict`.
+     and link them in `## Debt verdict`. Every follow-up, out-of-scope, not-done or next-step line in a PR body is its
+     own open issue linked there; a parent epic or a later lane is never the tracker.
    - If `Compound:` names a repeatable bug class a fast lint, test, or one-line `AGENTS.md` rule catches in seconds, add
      it or file a `compound` issue.
 4. **Write `## Debt verdict`** in the PR description:
-   `Track:`, `Signed:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
-   `Tracked issues:`, `Fixes after review:`, `Compound:`.
+   `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; re-review after any later push), `Epic:`,
+   `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`, `Tracked issues:`,
+   `Fixes after review:`, `Compound:`. An orchestrator never shortens it; a "PASS" or "LGTM" is no verdict.
 5. **Log & merge:** append one cross-app telemetry line with
    `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
-   merge with `gh pr merge`, and sweep merged worktrees (`worktree-sweep.sh`).
+   merge through the repo's merge door when it has one (it checks the verdict), else `gh pr merge --match-head-commit`,
+   and sweep merged worktrees (`worktree-sweep.sh`). An epic closes only through the repo's close door; the thread that
+   ran it never reviews its train or closes it.
 
 ## Telemetry
 
