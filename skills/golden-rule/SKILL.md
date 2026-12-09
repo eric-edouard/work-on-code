@@ -4,8 +4,8 @@ description: >
   Production code discipline under one rule: every change leaves less technical debt than before. Read before planning,
   writing, fixing, reviewing, or merging production code (bypass for POCs, throwaway spikes, or prototypes by judgment —
   no marker file needed). Single-thread-first: one warm thread owns read → plan → build → fix; an independent
-  reviewer produces debt reduced or debt added + tracked debt issues (no confirm loops; the repo's merge door checks the verdict). For
-  AFK T3 workflows or multi-provider builds, invoke orchestrate-code explicitly.
+  reviewer produces debt reduced or debt added + tracked debt issues (no confirm loops; the repo's merge door checks
+  the verdict). For AFK T3 workflows or multi-provider builds, invoke orchestrate-code explicitly.
 ---
 
 # golden-rule
@@ -30,7 +30,8 @@ independent reviewer gives honest debt signal without blocking loops.
   2. **True parallel independent fan-out** (N unrelated files, modules, or repos at once).
   3. **Fresh independent review** — **zero context of the implementation**: prefer a **cross-provider** reviewer when
      available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
-     the git diff range, the PR's `## Debt plan`, `architecture.md`, and `verdict-review.md` (or `plan-review.md`).
+     the git diff range and HEAD sha, the PR's `## Debt plan` (and parent issue `#N` if any), `architecture.md`, and
+     `verdict-review.md` (or `plan-review.md`).
 - For AFK T3 durable workflows or multi-provider builds, invoke the opt-in `orchestrate-code` skill explicitly.
 
 ## Before coding
@@ -76,8 +77,8 @@ Agent-Step: build | fix-1
 1. **Push branch & open PR** (the repo's `.githooks/pre-push` / CI runs deterministic checks).
 2. **Spawn one fresh independent reviewer** (prefer cross-provider when available, fallback to native read-only
    subagent; **no implementation context** — do not summarize your reasoning or justify choices). Give it only:
-   - The repo checkout path and `git diff <base>...HEAD`
-   - The PR's `## Debt plan`
+   - The repo checkout path, `git diff <base>...HEAD`, and the reviewed HEAD sha (`git rev-parse HEAD`)
+   - The PR's `## Debt plan` (and the parent issue if the PR says `Part of` / `Closes #N`)
    - Instructions to read `~/.agents/skills/golden-rule/verdict-review.md` and
      `~/.agents/skills/golden-rule/architecture.md`
 3. **Act on the review (no confirm loop):**
@@ -89,13 +90,14 @@ Agent-Step: build | fix-1
      it or file a `compound` issue.
 4. **Write `## Debt verdict`** in the PR description:
    `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; re-review after any later push), `Epic:`,
-   `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`, `Tracked issues:`,
+   `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`, `Tracked issues:`,
    `Fixes after review:`, `Compound:`. An orchestrator never shortens it; a "PASS" or "LGTM" is no verdict.
 5. **Log & merge:** append one cross-app telemetry line with
    `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
-   merge through the repo's merge door when it has one (it checks the verdict), else `gh pr merge --match-head-commit`,
-   and sweep merged worktrees (`worktree-sweep.sh`). An epic closes only through the repo's close door; the thread that
-   ran it never reviews its train or closes it.
+   merge through the repo's merge door when it has one (it checks the verdict), else
+   `gh pr merge --match-head-commit <sha>`, and sweep merged worktrees (`worktree-sweep.sh`). An epic closes only
+   through the repo's close door when it has one (else only with every box ticked); the thread that ran it never
+   reviews its train or closes it.
 
 ## Telemetry
 

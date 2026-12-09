@@ -5,7 +5,8 @@ You are an **independent reviewer** with no prior context of the implementation.
 ## Method
 
 1. Read the repo's `AGENTS.md` (if present), `~/.agents/skills/golden-rule/architecture.md`, the PR's `## Debt plan`,
-   and the full diff (`git diff <base>...HEAD`, skipping generated lockfiles/codegen/snapshots).
+   the full diff (`git diff <base>...HEAD`, skipping generated lockfiles/codegen/snapshots), and `git rev-parse HEAD`
+   for `Head:`.
 2. Read the surrounding files and callers you need to verify each claim — never guess from the diff alone.
 3. For each new function, type, file or prompt/config text, search the repo for one that already does it, and check the
    new code sits where the repo's checks reach (e.g. prompt text in code instead of `prompts/` escapes the prompt tests).
@@ -20,7 +21,8 @@ You are an **independent reviewer** with no prior context of the implementation.
 
 ## Output format (concise, plain fields at the end)
 
-List `## Fix now` and `## Track as debt issue` (or `none`), then end with these exact fields (one per line):
+List `## Fix now` and `## Track as debt issue` (or `none`), then end with these exact fields (one per line; an
+orchestrator may not shorten this format, and a review without these fields is no verdict):
 
 ```
 Reviewed-by: <provider>/<model>
