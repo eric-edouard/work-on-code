@@ -87,12 +87,12 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
    It posts the PR's `## Debt verdict`, files the debt items, and either fixes the small Fix-now items itself or hands
    them back. Stay idle (no commits) until it reports.
 3. **Act on what it hands back (no confirm loop):**
-   - Fix the handed-back `Fix now` items in your warm thread, re-run deterministic checks, push, and add them to
-     `Fixes after review:`.
+   - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic
+     checks, push, and add them to `Fixes after review:`. No re-review: `Head:` stays the reviewed sha.
    - If `Compound:` names a repeatable bug class a fast lint, test, or one-line `AGENTS.md` rule catches in seconds, add
      it or file it as a debt item.
-4. **`## Debt verdict`** fields: `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; re-review after any
-   later push), `Epic:`, `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
+4. **`## Debt verdict`** fields: `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; only listed fix
+   commits may follow it, anything else needs a new review), `Epic:`, `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
    `Tracked issues:`, `Fixes after review:`, `Compound:`. Nobody shortens it; a "PASS" or "LGTM" is no verdict.
 5. **Log & merge:** append one cross-app telemetry line with
    `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
