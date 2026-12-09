@@ -90,6 +90,13 @@ if __name__ == "__main__":
         for v, cnt in verdicts.most_common():
             print(f"  {cnt:5d}  {v}")
 
+        reviewed = [r for r in prs if r.get("reviewer")]
+        if reviewed:
+            print("\nPR verdicts by reviewer:")
+            for reviewer, count in Counter(r["reviewer"] for r in reviewed).most_common():
+                outcomes = Counter(r.get("verdict", "unknown") for r in reviewed if r["reviewer"] == reviewer)
+                print(f"  n={count:5d}  {reviewer}: " + ", ".join(f"{v}={n}" for v, n in sorted(outcomes.items())))
+
     legacy = [r for r in runs if r.get("event", "review") == "review"]
     if legacy:
         print("\nlegacy review.ts runs:")

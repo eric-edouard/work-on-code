@@ -92,12 +92,7 @@ Agent-Step: build | fix-1
    `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; re-review after any later push), `Epic:`,
    `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`, `Tracked issues:`,
    `Fixes after review:`, `Compound:`. An orchestrator never shortens it; a "PASS" or "LGTM" is no verdict.
-5. **Log & merge:** append one cross-app telemetry line with
-   `bun ~/.agents/skills/golden-rule/log.ts --event pr --pr <url> --track <default|strict> --verdict "<debt reduced|debt added>" --model <model> --net "<+a/-d>" [--issues "#1,#2"] [--seconds N]`,
-   merge through the repo's merge door when it has one (it checks the verdict), else
-   `gh pr merge --match-head-commit <sha>`, and sweep merged worktrees (`worktree-sweep.sh`). An epic closes only
-   through the repo's close door when it has one (else only with every box ticked); the thread that ran it never
-   reviews its train or closes it.
+5. **Merge:** merge through the repo's merge door when it has one (it checks the verdict and writes the PR telemetry, including `reviewer`), else `gh pr merge --match-head-commit <sha>`, and sweep merged worktrees (`worktree-sweep.sh`). Never log the same PR again from the builder. An epic closes only through the repo's close door when it has one (else only with every box ticked); the thread that ran it never reviews its train or closes it.
 
 ## Telemetry
 
