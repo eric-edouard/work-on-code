@@ -7,7 +7,8 @@ Architecture only. Read the repo's `AGENTS.md` and `docs/architecture.md` or spe
 Check the live codebase for:
 1. Existing concepts, modules, or helpers the plan should reuse instead of duplicating.
 2. Conflicts with current architecture or spec that should be reshaped before coding.
-3. Every question in `~/.agents/skills/golden-rule/architecture.md`, with `file:line` evidence.
+3. Its `Behavior:` line: `rg` each deletion's and new limit's callers; a live caller the plan doesn't migrate, or a user-visible change it doesn't state, is a reshape.
+4. Every question in `~/.agents/skills/golden-rule/architecture.md`, with `file:line` evidence.
 
 End with (under 300 words):
 - `Plan: passes` or `Plan: reshape` (with each concrete change)

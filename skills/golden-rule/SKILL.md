@@ -52,7 +52,7 @@ independent reviewer gives honest debt signal without blocking loops.
 
 | | **Default** (ordinary features, fixes, UI, refactors, tooling) | **Strict** (money/payments, auth/trust boundaries, external sends, migrations/deletes, or `.work-on-code.json` `{"strict": ["glob/..."]}` paths; `"design"` globs skip review) |
 |---|---|---|
-| **Plan** | 1-line `## Debt plan` (shape + deletes); non-trivial features and multi-PR plans also run a fresh independent cross-provider `plan-review.md` reviewer (skip for trivial / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, net lines) + fresh independent `plan-review.md` reviewer |
+| **Plan** | 1-line `## Debt plan` (shape + deletes + behavior); non-trivial features and multi-PR plans also run a fresh independent cross-provider `plan-review.md` reviewer (skip for trivial / 1-file fixes) | Full `## Debt plan` (`rg` inventory, shape, state, deletes, behavior, net lines) + fresh independent `plan-review.md` reviewer |
 | **Build** | Same warm thread (sign commits with `Agent-Model` trailer) | Same warm thread (sign commits with `Agent-Model` trailer) |
 | **Tests** | Fast tests on core logic; run UI/scripts to verify | Full regression coverage on every strict path |
 | **Review** | 1 fresh independent cross-provider reviewer (`verdict-review.md`; fallback: native subagent) | 1 fresh independent cross-provider reviewer (`verdict-review.md`, strongest available model; fallback: native subagent) |
@@ -69,6 +69,7 @@ Inventory: <Default: 1-line summary | Strict: file:line + rg ran>
 Shape: where the one source of truth lives and what simplifies first
 State: <each new piece of state and its owner, or "none">
 Deletes: what goes (dead paths, old names, duplicates)
+Behavior: per deletion, new limit or threshold: its callers, what the user sees, why that stays the same (or "none")
 Net lines: expected +a / −d
 ```
 
