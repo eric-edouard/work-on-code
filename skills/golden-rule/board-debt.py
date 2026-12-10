@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """File a debt item on board.madworks.ai when this repo is a board project.
 
-  board-debt.py              print the board project key; exit 1 when this repo is not on the board
-  board-debt.py TITLE BODY   file it in Backlog with the `debt` label and print its link
+  board-debt.py                  print the board project key; exit 1 when this repo is not on the board
+  board-debt.py --url ISSUE_KEY  print the board.madworks.ai deep-link for ISSUE_KEY
+  board-debt.py TITLE BODY       file it in Backlog with the `debt` label and print its link
 
 Board projects come from the board runner's config: each entry maps a local clone to its project key.
 """
@@ -38,6 +39,9 @@ def main():
     if not projects:
         sys.exit(1)
     project, team = projects[0]["key"], projects[0]["teamRef"]
+    if len(sys.argv) == 3 and sys.argv[1] == "--url":
+        print(f"https://board.madworks.ai/{team}/issue/{sys.argv[2]}")
+        return
     if len(sys.argv) < 3:
         print(project)
         return
