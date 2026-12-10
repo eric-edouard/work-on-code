@@ -29,8 +29,9 @@ independent reviewer gives honest debt signal without blocking loops.
      `intern` / fast subagent so the main thread stays lean).
   2. **True parallel independent fan-out** (N unrelated files, modules, or repos at once).
   3. **Fresh independent review** — **zero context of the implementation**: prefer a **cross-provider** reviewer when
-     available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: native read-only subagent). Pass only
-     what **Review** step 2 lists (`plan-review.md` instead of `verdict-review.md` for a plan).
+     available (e.g. via `load-balancer` / `delegate_task` in T3 Code; fallback: a native subagent). Pass only
+     what **Review** step 2 lists (`plan-review.md` instead of `verdict-review.md` for a plan; only a plan review is
+     read-only).
 - **No swarms:** never a Workflow, a second reviewer on the same plan or PR, or more than 4 concurrent builders unless
   the user asks.
 - Work spanning several PRs: the `big-code-work` skill when installed (one orchestrator, a warm builder per PR, each
@@ -85,14 +86,14 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
 ## Review, track debt & merge
 
 1. **Push branch & open PR** (the repo's `.githooks/pre-push` / CI runs deterministic checks).
-2. **Spawn one fresh independent reviewer** (prefer cross-provider when available, fallback to native read-only
-   subagent; **no implementation context** — do not summarize your reasoning or justify choices). Give it only:
-   - The repo checkout path, `git diff <base>...HEAD`, and the reviewed HEAD sha (`git rev-parse HEAD`)
-   - The PR's url and `## Debt plan` (and the parent issue if the PR says `Part of` / `Closes #N`)
-   - Instructions to read `~/.agents/skills/golden-rule/verdict-review.md` and
-     `~/.agents/skills/golden-rule/architecture.md`
-   It posts the PR's `## Debt verdict`, files the debt items, and either fixes the small Fix-now items itself or hands
-   them back. Stay idle (no commits) until it reports.
+2. **Spawn one fresh independent reviewer** (prefer cross-provider when available, fallback to a native subagent
+   that can edit; **no implementation context**: do not summarize your reasoning or justify choices). Its task, copied
+   as-is with the `<>` filled and nothing added (never "read-only" or "don't edit": it may fix small items):
+   `Review <PR url> for technical debt. Checkout: <repo path>, base <base>, head <sha>. Read
+   ~/.agents/skills/golden-rule/verdict-review.md and ~/.agents/skills/golden-rule/architecture.md and follow them:
+   post the ## Debt verdict, file the debt items, then fix the small Fix-now items yourself as review-fix.md allows,
+   or hand them back.` Add the parent issue only if the PR says `Part of` / `Closes #N`.
+   Stay idle (no commits) until it reports.
 3. **Act on what it hands back (no confirm loop):**
    - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic
      checks, push, and add them to `Fixes after review:`. No re-review: `Head:` stays the reviewed sha.
