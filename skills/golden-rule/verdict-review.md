@@ -18,7 +18,8 @@ You are an **independent reviewer** with no prior context of the implementation.
    - **Fix now:** real bugs, broken invariants, missing tests on strict paths, or clear debt that takes minutes to fix.
    - **Track as debt issue:** real architectural or cleanup debt not worth holding up this PR — each item concrete enough
      to become a debt item (title, `file:line`, why).
-7. Double-check before reporting: re-read each cited line and its callers, and drop any finding that doesn't hold up.
+7. For each Fix-now finding, put the command that would have found it in `Compound:`, or `none` when no command can.
+8. Double-check before reporting: re-read each cited line and its callers, and drop any finding that doesn't hold up.
 
 ## Output format (concise, plain fields at the end)
 
@@ -35,7 +36,7 @@ Plan: matched | drifted (<why>)
 Net lines: +a / −d
 Debt reduced: <what got simpler/deleted, or none>
 Debt added: <what new debt was introduced, or none>
-Compound: <repeatable bug class a lint/test/1-line AGENTS.md rule would catch, or none>
+Compound: <for each Fix-now finding: the command that would have found it, or none>
 Tracked issues: <debt items you filed, or none>
 Fixes after review: none
 Verdict: debt reduced | debt added
