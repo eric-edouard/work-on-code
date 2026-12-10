@@ -69,6 +69,7 @@ Inventory: <Default: 1-line summary | Strict: file:line + rg ran>
 Shape: where the one source of truth lives and what simplifies first
 State: <each new piece of state and its owner, or "none">
 Deletes: what goes (dead paths, old names, duplicates)
+Behaviour: per deletion, new limit or threshold: its callers, what the user sees, why that stays the same (or "none")
 Net lines: expected +a / −d
 ```
 
