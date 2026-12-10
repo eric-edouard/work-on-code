@@ -99,8 +99,11 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
 3. **Act on what it hands back (no confirm loop):**
    - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic
      checks, push, and add them to `Fixes after review:`. No re-review: `Head:` stays the reviewed sha.
-   - If `Compound:` names a repeatable bug class a fast lint, test, or one-line `AGENTS.md` rule catches in seconds, add
-     it or file it as a debt item.
+   - For each Fix-now finding, `Compound:` names the command that would have found it, or `none`.
+     Exact (every hit is a violation, no hits on the fixed tree): extend the repo's existing gate/config in this PR;
+     a new gate file needs the owner. Never add a gate that still needs judgment.
+     Needs judgment: if `docs/health/map.json` exists, append `{command, why, from}` to its `inbox` list (`from`: PR URL).
+     The next re-map places it; no map, or `none`: nothing more to do.
 4. **`## Debt verdict`** fields: `Track:`, `Signed:`, `Reviewed-by:`, `Head:` (the sha reviewed; only listed fix
    commits may follow it, anything else needs a new review), `Epic:`, `Plan:`, `Verdict: debt reduced | debt added`, `Net lines:`, `Debt reduced:`, `Debt added:`,
    `Tracked issues:`, `Fixes after review:`, `Compound:`. Nobody shortens it; a "PASS" or "LGTM" is no verdict.
