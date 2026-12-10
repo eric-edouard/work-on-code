@@ -41,6 +41,8 @@ independent reviewer gives honest debt signal without blocking loops.
 
 - Read the area, its callers, and its data end to end. State assumptions; if a request reads two ways, ask.
 - Before bolting a feature on, ask what shape makes it *and* existing code simpler, and restructure first.
+- A measured fix that misses its target means the shape is suspect: inspect what actually runs (inputs, coverage,
+  or a working/best-performing case), name the structural cause, offer redesign options with a pick, never one more layer.
 - Verdict on the foundation: **sound** (smallest clean diff), **shaky** (fix foundation first — no behavior flags,
   duplicated logic, synced copies, or timeouts hiding races), or **wrong** (propose rebuilding or file a debt item, see **Filing debt**).
 - When adding a function, type, module, or concept, read `architecture.md` first.
