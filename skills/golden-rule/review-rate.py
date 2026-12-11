@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 DAYS = int(sys.argv[1]) if len(sys.argv) > 1 else 14
-OWNERS = (sys.argv[2] if len(sys.argv) > 2 else subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True).stdout.strip()).split(",")
+OWNERS = ((sys.argv[2:3] or [""])[0] or subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True).stdout.strip()).split(",")
 ONLY = sys.argv[3] if len(sys.argv) > 3 else ""
 SINCE = (date.today() - timedelta(days=DAYS)).isoformat()
 
