@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # How much independent reviews still catch, per day: from each merged PR's `## Debt verdict` on GitHub.
 # A falling "found/PR" or "found/kLOC" means the gates are taking over the reviews' job.
-#   python3 -I review-rate.py [days=14] [owner,...=eric-edouard] [repo-substring]
+#   python3 -I review-rate.py [days=14] [owner,...=you on gh] [repo-substring]   (output stays local)
 import json, re, subprocess, sys
 from collections import defaultdict
 from datetime import date, timedelta
 
 DAYS = int(sys.argv[1]) if len(sys.argv) > 1 else 14
-OWNERS = (sys.argv[2] if len(sys.argv) > 2 else "eric-edouard").split(",")
+OWNERS = (sys.argv[2] if len(sys.argv) > 2 else subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True).stdout.strip()).split(",")
 ONLY = sys.argv[3] if len(sys.argv) > 3 else ""
 SINCE = (date.today() - timedelta(days=DAYS)).isoformat()
 
