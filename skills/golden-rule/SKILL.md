@@ -133,3 +133,5 @@ All `golden-rule` runs append structured JSONL (`at`, `app`, `event`, `pr`, `tra
 `verdict`, `issues`, `net`, `seconds`) to `~/.agents/work-on-code-runs.jsonl` (`0600`), automatically tagging the host
 app (`antigravity`, `claude-code`, `codex`, `t3`, `opencode`, `pi`, `shell`). Analyze anytime with
 `python3 -I ~/.agents/skills/golden-rule/audit.py [days] [project]`.
+What reviews still catch, per repo, day and track (from merged PRs' verdicts on GitHub; a falling rate means
+gates are taking over): `python3 -I ~/.agents/skills/golden-rule/review-rate.py [days] [owner,...] [repo]`.
