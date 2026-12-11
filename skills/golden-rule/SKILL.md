@@ -98,7 +98,8 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
    Stay idle (no commits) until it reports.
 3. **Act on what it hands back (no confirm loop):**
    - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic
-     checks, push, and add them to `Fixes after review:`. No re-review: `Head:` stays the reviewed sha.
+     checks, push, and list them on the verdict's own `Fixes after review:` line (the one verdict line a builder edits;
+     the merge door reads it only there). No re-review: `Head:` stays the reviewed sha.
    - For each Fix-now finding, `Compound:` names the command that would have found it, or `none`.
      Exact (every hit is a violation, no hits on the fixed tree): extend the repo's existing gate/config in this PR;
      a new gate file needs the owner. Never add a gate that still needs judgment.
