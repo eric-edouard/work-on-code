@@ -39,13 +39,14 @@ Link the plan in each PR and copy its debt section. Keep one coordinator writing
 and repositories. Pass the exact absolute path privately in every handoff. Use a safe summary in public PRs
 when the plan is private. Carry the latest version forward to the final PR without overwriting other updates.
 
-Include the outcome and DONE for completed scope in the final reviewed change before merge. Record merge
+DONE records the implementation outcome in the final reviewed change before merge. It cannot certify
+post-merge verification. Track that separately in the coordinating thread. Record merge
 state separately in the PR. Never claim an unconfirmed merge. Reopen on new findings and refresh the
 review as required. Retain the file permanently, including cancelled and superseded plans, through the
 normal review process. Never bypass a merge gate to publish a plan.
 
 ## Resume
 
-After compaction or handoff read the exact active plan before acting. Recover decisions, open asks and
+Resume pending goal verification even for DONE plans. After compaction or handoff read the exact active plan before acting. Recover decisions, open asks and
 the next task. Apply newer owner corrections first. If missing, recover the latest checkpoint from its
 owning branch or coordinator. Never guess by date, reopen settled choices without cause or start a duplicate.

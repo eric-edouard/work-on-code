@@ -30,5 +30,6 @@ to the PR when it opens. For a bug-fix PR, use the same guide to record evidence
 3. **Review:** push and open the PR. When `big.md` owns review and merge, stop here and return the PR url and head
    sha; otherwise spawn the one fresh reviewer and stay idle until it reports (`negative-technical-debt`, "Review").
 4. **Fix** handed-back items in the assigned thread in a fix span, list them on `Fixes after review:`, apply `Compound:`.
-5. **Log and merge:** log the run; merge through the repo's merge door, else `gh pr merge --match-head-commit <sha>`.
+5. Coordinator: follow [Goal verification](../SKILL.md#goal-verification) around the final landing.
+   **Log and merge:** log the run; merge through the repo's merge door, else `gh pr merge --match-head-commit <sha>`.
    When a review-gated workflow owns the merge, stop at the verdict and return the PR url and head sha.

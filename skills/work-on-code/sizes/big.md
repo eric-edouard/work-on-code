@@ -73,4 +73,4 @@ scope, previous failures and remaining capacity when visible. Never probe a mode
 
 ## Done
 
-Include the completed plan in the final PR per [plan.md](../plan.md). Once all PRs are merged, wrap up leftovers and cleanup.
+Include the completed plan in the final PR per [plan.md](../plan.md). Apply [Goal verification](../SKILL.md#goal-verification) across all PRs before cleanup and closeout.

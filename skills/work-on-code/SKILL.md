@@ -47,10 +47,11 @@ Read it before planning. Keep the same plan when size changes.
   decision and recovery brief in `sizes/big.md`. Independent reviews always start fresh.
 - **Scoped turns:** finish one clean milestone and hand back instead of chaining 30+ min mega-runs, unless the user
   asked for an end-to-end or AFK run (`ship` is one).
-- **Delegate only for 3 jobs**, using live subagents in your host app (visible in its UI, never opaque CLI scripts):
+- **Delegate only for these jobs**, using live subagents in your host app (visible in its UI, never opaque CLI scripts):
   1. bounded read-only sourcing (below);
   2. true parallel independent fan-out (N unrelated files, modules, or repos);
-  3. a fresh independent review (see `negative-technical-debt`).
+  3. a fresh independent review (see `negative-technical-debt`),
+  4. final goal verification when configured below.
 - **No swarms:** never a workflow, a second reviewer on the same plan or PR, or more than 4 concurrent builders unless
   the user asks.
 
@@ -72,6 +73,14 @@ For delegated work, respect the user's picks.
   tier of a **different provider** than the author when one is available, else the highest tier of the same. Builders get
   a strong model with quota to spare, or the host's default. Use only known cheap targets for sourcing.
 
+## Goal verification
+
+When `intent-verifier` is installed or required, the coordinator keeps private references to the original requests,
+corrections and approved scope throughout planning and delivery. Follow the skill before the final landing so
+the session stays active. Run it once per goal as soon as all changes reach their default branches, including
+direct pushes and externally merged work. Only PASS allows completion. Missing required verification blocks closeout.
+Builders and PR reviewers return to the coordinator without launching it. Without this integration the usual flow applies.
+
 ## Ship
 
 When the user says "ship" (anywhere in the message), take the current work all the way to merged, unprompted:
@@ -83,6 +92,7 @@ When the user says "ship" (anywhere in the message), take the current work all t
    the repo's merge door; big asks its two questions first (batching, then models; `sizes/big.md`), then runs unattended.
 4. **Bring the root checkout along** when it sits on the default branch: `git -C <root> fetch && git -C <root> merge
    --ff-only origin/<default>`; report if it can't fast-forward, never force.
-5. **Report:** size and risk, the verdict, net lines, the PR link and merge status, the tracked debt items.
+5. Apply **Goal verification** above before claiming completion.
+6. **Report:** size and risk, the verdict, net lines, the PR link and merge status, the tracked debt items.
 
-Stop only when something is genuinely broken or the verdict says `debt added` with untracked debt.
+Stop on an unresolved verification blocker, when something is genuinely broken or the verdict says `debt added` with untracked debt.
