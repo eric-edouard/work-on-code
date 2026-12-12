@@ -7,7 +7,7 @@ Delegate builds only for independent work that can run concurrently or when the 
 Use visible child threads for delegated builds and independent reviews (T3 `delegate_task` when available,
 otherwise native subagents).
 
-## Two questions first (native ask tool, before any builder)
+## Two questions first (native ask tool, before any build)
 
 1. **Batching**. Recommend aggressive batching (the fewest cohesive PRs within medium's size limit).
    Explain that fewer reviews save time and tokens but broader reviews can miss details. Offer balanced and granular too.
@@ -24,12 +24,11 @@ Under `ship`, these are the only questions; everything after runs unattended.
 - Handles user communication and builds the next dependent PR here as soon as it is unblocked.
 - Measure each PR in its builder and reviewer sessions per the debt skill's `measurement.md`. Mark shared planning and
   sourcing once on a separate run with `--shared yes`. Never link it to a PR. Record orchestrator waits against the PR when known.
-- Keeps its context small: tracker state, PR numbers and stages, decisions. Ticks the tracker the moment a step
-  lands; a scope change is edited into the tracker with its why, never dropped silently.
+- Ticks the tracker the moment a step lands; a scope change is edited into the tracker with its why, never dropped silently.
 
 ## Plan review
 
-Before any builder starts, a fresh cross-provider reviewer checks the whole `PLAN.md` (skip if the brief already
+Before any build starts, a fresh cross-provider reviewer checks the whole `PLAN.md` (skip if the brief already
 includes a reviewed plan), told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check the plan
 against the repo. `Plan: reshape`: reshape the tracker first. `Questions:` not `none`: ask the user before building.
 
