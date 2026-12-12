@@ -77,6 +77,47 @@ Escapes: [{"evidence":"https://github.com/example/project/issues/4","introducedB
             self.assertIn(line, result)
         self.assertNotIn("/private/path", result)
 
+    def test_split_coverage_resets_and_stale_samples(self):
+        delta = REPORT["token_delta"]
+        start = dict(tokens=8, sample=1, split=dict(cached=3, uncached=4, output=1))
+        end = dict(tokens=12, sample=2, split=dict(cached=4, uncached=5, output=3))
+        self.assertEqual(delta(start, end), dict(tokens=4, cached=1, uncached=1, output=2))
+        self.assertEqual(delta(start, dict(start, sample=2)), dict(tokens=0, cached=0, uncached=0, output=0))
+        self.assertEqual(delta(start, start), {})
+        self.assertEqual(delta(start, dict(end, tokens=7)), {})
+        self.assertEqual(delta(start, dict(end, split=dict(cached=2, uncached=7, output=3))), {})
+        self.assertEqual(delta(start, dict(end, split=dict(cached=True, uncached=8, output=3))), {"tokens": 4})
+        self.assertEqual(delta({"tokens": 8}, end), {"tokens": 4})
+
+    def test_shared_work_retry_and_incomplete_linkage(self):
+        rows = []
+
+        def span(n, stage, **fields):
+            key = f"00000000-0000-0000-0000-{n:012d}"
+            for i in (0, 1):
+                counter = dict(source="b" * 64, tokens=n+i, split=dict(cached=n+i, uncached=0, output=0))
+                data = dict(end=key) if i else dict(span=key, stage=stage, **fields)
+                rows.append((datetime(2026, 1, 2, 0, 0, n+i, tzinfo=timezone.utc),
+                             dict(event="stage", counter=counter, **data)))
+
+        span(1, "sourcing", run=RUN, shared="yes", model="provider/cheap", attempt="1")
+        span(2, "plan", run=RUN, shared="yes")
+        span(3, "plan", run=RUN[:-1]+"2")
+        span(4, "build", pr=PR, builder="fresh", reason="failure", compaction="failed",
+             attempt="2", escalated="yes", context="0")
+        span(5, "fix", pr=PR, reason="private details", attempt=[])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            REPORT["report"](rows + rows, [], date(2026, 1, 2))
+        result = output.getvalue()
+        self.assertEqual(result.count("Shared work"), 1)
+        self.assertEqual(result.count("sourcing 1s"), 1)
+        self.assertIn("unlinked stage starts 1", result)
+        self.assertIn("provider/cheap attempt=1", result)
+        self.assertIn("cached 1 (1/1) | uncached 0 (1/1) | output 0 (1/1)", result)
+        self.assertIn("builder=fresh reason=failure compaction=failed context=0% attempt=2 escalated=yes", result)
+        self.assertNotIn("private", result)
+
     def test_local_cli_uses_only_the_owner_file_and_keeps_bad_rows_out(self):
         with tempfile.TemporaryDirectory() as home:
             path = Path(home) / ".agents/work-on-code-runs.jsonl"

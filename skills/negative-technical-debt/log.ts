@@ -9,7 +9,7 @@ import { codexCounter } from "./codex-usage";
 
 const USAGE = 'usage: bun log.ts --pr <url> --verdict "debt reduced|debt added" [--event pr|workflow] [--size small|medium|big] [--risk normal|strict] [--model <m>] [--net "+a/-d"] [--issues "#1,#2"] [--seconds N]' +
   "\n       bun log.ts --event gate --repo OWNER/NAME --gate LABEL --code N --tree TREE" +
-  "\n       bun log.ts --event stage --stage plan|build|review|fix|wait (--run UUID [--repo OWNER/NAME] | --pr URL) [--model MODEL]" +
+  "\n       bun log.ts --event stage --stage sourcing|plan|build|review|fix|wait (--run UUID [--repo OWNER/NAME] | --pr URL) [--model MODEL] [options in measurement.md]" +
   "\n       bun log.ts --event stage --end UUID" +
   "\n       bun log.ts --event link --run UUID --pr URL --size small|medium|big --risk normal|strict";
 
@@ -57,6 +57,16 @@ function valid(value: unknown, pattern: RegExp): value is string {
   return typeof value === "string" && pattern.test(value);
 }
 
+const stageOptions = {
+  shared: /^yes$/,
+  builder: /^(reuse|compact|fresh)$/,
+  reason: /^(initial|relevant|capacity|failure|scope|stale|unavailable|rediscovery)$/,
+  compaction: /^(confirmed|failed|unsupported|unconfirmed)$/,
+  context: /^(100|[1-9]?[0-9])$/,
+  attempt: /^[1-9][0-9]{0,5}$/,
+  escalated: /^(yes|no)$/,
+};
+
 function writeEvent(entry: Record<string, unknown>) {
   const { event, repo, gate, code, tree, pr, run, stage, end, model, size, risk } = entry;
   if (event === "gate") {
@@ -76,7 +86,12 @@ function writeEvent(entry: Record<string, unknown>) {
   } else if (event === "stage") {
     const target = run === undefined ? repo === undefined && valid(pr, PR) :
       pr === undefined && valid(run, UUID) && (repo === undefined || valid(repo, REPO));
-    if (!fields(entry, "pr", "repo", "run", "stage", "model") || !target || !valid(stage, /^(plan|build|review|fix|wait)$/) ||
+    if (!fields(entry, "pr", "repo", "run", "stage", "model", ...Object.keys(stageOptions)) || !target ||
+        !valid(stage, /^(sourcing|plan|build|review|fix|wait)$/) ||
+        Object.entries(stageOptions).some(([key, pattern]) => entry[key] !== undefined && !valid(entry[key], pattern)) ||
+        (entry.shared && (!run || !["sourcing", "plan"].includes(stage))) ||
+        ((entry.builder || entry.reason) && (!entry.builder || !entry.reason || !["build", "fix"].includes(stage))) ||
+        (entry.builder === "compact" && entry.compaction !== "confirmed") ||
         (model !== undefined && !valid(model, /^[a-z0-9][a-z0-9_.:-]*(\/[a-z0-9][a-z0-9_.:-]*)?$/i))) {
       throw new Error("invalid stage start");
     }

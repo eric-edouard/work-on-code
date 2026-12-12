@@ -1,6 +1,7 @@
 # Medium: one production PR
 
-One warm thread: read → plan → build → PR → independent review & verdict → fix → merge.
+Default to the user's one warm thread for planning, building and fixes. Delegated assignments follow
+`big.md`’s builder decision and recovery brief. Flow: read → plan → build → PR → independent review & verdict → fix → merge.
 **Negative technical debt here:** the debt plan before code, one fresh reviewer, the debt verdict before merge
 (`~/.agents/skills/negative-technical-debt/SKILL.md`).
 
@@ -20,7 +21,7 @@ One warm thread: read → plan → build → PR → independent review & verdict
 
 ## Steps
 
-Record actual plan, build, wait, review and fix boundaries per the debt skill's `measurement.md`. Link the run
+Record actual sourcing, plan, build, wait, review and fix boundaries per the debt skill's `measurement.md`. Link the run
 to the PR when it opens. For a bug-fix PR, use the same guide to record evidence of a bug that escaped.
 
 1. **Plan:** start the plan span and write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk (always) or
@@ -28,6 +29,6 @@ to the PR when it opens. For a bug-fix PR, use the same guide to record evidence
 2. **Build** in this thread in its own span; sign commits with the trailers. Tests per risk (`../SKILL.md`).
 3. **Review:** push and open the PR. When `big.md` owns review and merge, stop here and return the PR url and head
    sha; otherwise spawn the one fresh reviewer and stay idle until it reports (`negative-technical-debt`, "Review").
-4. **Fix** handed-back items here in a fix span, list them on `Fixes after review:`, apply `Compound:`.
+4. **Fix** handed-back items in the assigned thread in a fix span, list them on `Fixes after review:`, apply `Compound:`.
 5. **Log and merge:** log the run; merge through the repo's merge door, else `gh pr merge --match-head-commit <sha>`.
    When a review-gated workflow owns the merge, stop at the verdict and return the PR url and head sha.
