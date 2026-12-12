@@ -14,7 +14,7 @@ GATE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}", re.I)
 TREE = re.compile(r"dirty|[a-f0-9]{40}|[a-f0-9]{64}")
 MODEL = re.compile(r"[a-z0-9][a-z0-9_.:-]*(?:/[a-z0-9][a-z0-9_.:-]*)?", re.I)
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
-STAGES = ("sourcing", "plan", "build", "review", "fix", "wait")
+STAGES = ("sourcing", "plan", "plan-review", "build", "review", "fix", "wait")
 CATEGORIES = ("bug", "invariant", "coverage", "debt")
 DISPOSITIONS = ("fix-now", "track", "fixed-by-reviewer")
 UNKNOWN = "unknown"
@@ -99,7 +99,9 @@ def findings(verdict):
             return None
         if disposition == "fix-now" and key in builder_fixes:
             disposition = "fixed-by-builder"
-        value = (category, disposition, compound.get(key, UNKNOWN) if disposition != "track" else None)
+        severity = row.get("severity")
+        value = (category, disposition, compound.get(key, UNKNOWN) if disposition != "track" else None,
+                 severity if severity in ("P0", "P1", "P2", "P3") else UNKNOWN)
         if key in found and found[key] != value:
             return None
         found[key] = value
@@ -196,17 +198,27 @@ def measured_stages(rows, links):
         tokens = {}
         stage = row["stage"]
         start_counter, end_counter = counter(row), counter(end_row)
-        if stage != "wait" and seconds is not None and start_counter and end_counter:
+        if stage not in ("wait", "plan-review") and seconds is not None and start_counter and end_counter:
             source = start_counter["source"]
             if source == end_counter["source"]:
                 tokens = token_delta(start_counter, end_counter)
                 by_source[source].append((at, end_at, key))
         repo = row.get("repo")
-        shared = row.get("shared") == "yes" and stage in ("sourcing", "plan") and bool(match(UUID, run))
+        shared = row.get("shared") == "yes" and stage in ("sourcing", "plan", "plan-review") and bool(match(UUID, run))
         if shared:
             pr = None
+        details = assignment(row)
+        if stage in ("plan-review", "review"):
+            rubric = "v2" if row.get("rubric") == "v2" else UNKNOWN
+            details = f"rubric={rubric} {details}".rstrip()
+        if stage == "plan-review" and seconds is not None:
+            result, questions = end_row.get("result"), end_row.get("questions")
+            if result in ("passes", "reshape") and match(re.compile(r"0|[1-9][0-9]{0,2}"), questions):
+                details += f" result={result} questions={questions}"
+            else:
+                details += " result=unknown"
         spans.append((key, pr, repo.lower() if match(REPO, repo) else "", at.date(), stage,
-                      seconds, tokens, model_of(row.get("model")), assignment(row), shared))
+                      seconds, tokens, model_of(row.get("model")), details, shared))
 
     overlapping = set()
     for intervals in by_source.values():
@@ -245,7 +257,7 @@ def print_stages(stages, shared=False):
     for stage in STAGES:
         spans = stages.get(stage, [])
         if not spans:
-            if not shared:
+            if not shared and stage != "plan-review":
                 print(f"      {stage} missing (no start)")
             continue
         timing = cost([s[0] for s in spans], "s")
@@ -356,8 +368,8 @@ def report(rows, merged, since, only="", skipped=0):
             print(f"  {risk} | {len(group)} PRs | findings coverage {findings_coverage['measured']}/{len(group)} | escaped bugs documented {escaped_count}")
             for (size, builder, reviewer), count in sorted(breakdown.items()):
                 print(f"    {size} | builder {builder} | reviewer {reviewer} | {count} PRs")
-            for (category, disposition, gateability), count in sorted(finding_counts.items()):
-                print(f"    {category} / {disposition} / gateability {gateability or 'n/a'} | {count}")
+            for (category, disposition, gateability, severity), count in sorted(finding_counts.items()):
+                print(f"    {category} / {disposition} / gateability {gateability or 'n/a'} | {count} | severity {severity}")
             if legacy_prs:
                 print(f"    legacy proxies | {legacy_prs} verdicts, {legacy_loc / 1000:g} kLOC, {legacy_fixes} fix commits across {legacy_fixed_prs} PRs, {legacy_issues} debt issues")
             for pr in group:

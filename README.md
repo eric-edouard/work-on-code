@@ -17,3 +17,13 @@ npx skills add eric-edouard/work-on-code -g
 Daily report: `python3 -I skills/negative-technical-debt/review-rate.py` (add `--local` for offline use).
 
 Tests: `bun test` and `python3 -I skills/negative-technical-debt/review-rate.test.py`. `golden-rule` and `big-code-work` are rename stubs, removed after 19 Dec 2026.
+
+## Review sources
+
+The v2 prompts adapt these public sources. Reviewers use the local rules without fetching upstream prompts.
+
+- Planning draws on [Codex plan mode](https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/collaboration-mode-templates/templates/plan.md)
+  for decisions and [Anthropic’s evaluator](https://www.anthropic.com/research/harness-design-long-running-apps) for testable acceptance criteria.
+- Code review draws on [Codex’s rubric](https://github.com/openai/codex/blob/cc02805fc5bdf6690c3aae14678d5785c55909f8/codex-rs/prompts/templates/review/rubric.md)
+  for actionable regressions, [Anthropic’s validation step](https://github.com/anthropics/claude-plugins-official/blob/c976f697a0dd0ea98e9836908c6954f490674239/plugins/code-review/commands/code-review.md)
+  and [PR toolkit](https://github.com/anthropics/claude-plugins-official/tree/c976f697a0dd0ea98e9836908c6954f490674239/plugins/pr-review-toolkit) for failure paths and tests.

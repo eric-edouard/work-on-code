@@ -114,7 +114,18 @@ test("stage boundaries in Codex/T3 capture only the current session's counter", 
   const missing = home.run(["--event", "stage", "--stage", "review", "--pr", pr]);
   expect(missing.exitCode).toBe(0);
   expect(home.run(["--event", "stage", "--end", missing.stdout.toString().trim()]).exitCode).toBe(0);
-  const [startRow, endRow, link, missingStart, missingEnd] = home.rows();
+  const plan = home.run(["--event", "stage", "--stage", "plan-review", "--run", run, "--shared", "yes", "--rubric", "v2"], thread);
+  expect(plan.exitCode).toBe(0);
+  const end = ["--event", "stage", "--end", plan.stdout.toString().trim(), "--result"];
+  for (const args of [["private"], ["passes", "--questions", "-1"], ["reshape"], ["private", "--questions", "1"]]) {
+    expect(home.run([...end, ...args], thread).exitCode).toBe(1);
+  }
+  expect(home.run([...end, "reshape", "--questions", "1"], thread).exitCode).toBe(0);
+  const [startRow, endRow, link, missingStart, missingEnd, review, result] = home.rows();
+  expect(review).toMatchObject({ stage: "plan-review", shared: "yes", rubric: "v2" });
+  expect(result).toMatchObject({ end: review.span, result: "reshape", questions: "1" });
+  expect(review.counter).toBeUndefined();
+  expect(result.counter).toBeUndefined();
   expect(startRow).toMatchObject({ app: "t3", stage: "build", model: "codex/model", run, repo: "example/project", counter: { tokens: 0 } });
   expect(endRow).toMatchObject({ end: startRow.span, counter: { source: startRow.counter.source, tokens: 47 } });
   expect(link).toMatchObject({ event: "link", run, pr });

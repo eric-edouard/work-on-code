@@ -28,9 +28,8 @@ Under `ship`, these are the only questions; everything after runs unattended.
 
 ## Plan review
 
-Before any build starts, a fresh cross-provider reviewer checks the whole `PLAN.md` (skip if the brief already
-includes a reviewed plan), told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check the plan
-against the repo. `Plan: reshape`: reshape the tracker first. `Questions:` not `none`: ask the user before building.
+Before any build, follow negative-technical-debt’s “Plan review” once for the whole `PLAN.md` on the shared run.
+Skip if the brief already includes a reviewed plan. Do not repeat it per PR.
 
 ## Delegated builds
 

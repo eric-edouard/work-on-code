@@ -13,7 +13,7 @@ of the work. If logging is unavailable, continue the workflow. Never make a mode
 3. As soon as the PR opens, run
    `bun log.ts --event link --run <run-id> --pr <PR URL> --size <size> --risk <risk>`.
    Use `--pr <PR URL>` in place of `--run` and `--repo` for subsequent spans. A reviewer's fixes have their own `fix` span and model.
-4. When blocked on someone or something else, bracket the wait with a separate `wait` span (omit `--model`).
+4. Except for plan review below, when blocked, bracket the wait with a separate `wait` span (omit `--model`).
    Start at handoff or when work blocks and end on resumption. Waiting can overlap work in another session,
    so read it independently of the work durations.
 
@@ -25,6 +25,18 @@ Stage start options (omit unobserved values, never include prompts or logs):
   `--compaction confirmed|failed|unsupported|unconfirmed` records the observed outcome. Compact requires confirmed.
 - Start a span per actual attempt with its model, `--attempt N` (1 first, 2+ retry) and `--escalated yes|no`
   when known. Keep the same run or PR. A new assignment begins at 1.
+
+- End planning before handoff. The coordinator starts a `plan-review` span with
+  `--model <reviewer> --rubric v2` on the plan run (same shared flag as planning, omit repo across repos).
+  End on reply with `--event stage --end <span-id> --result passes|reshape --questions <count>`.
+  Count unresolved decisions only. If interrupted, end without result flags. No text, coordinator tokens or
+  duplicate wait span. Restart planning only for actual revision work. No review requested means no span.
+- The PR reviewer marks its own `review` start with `--rubric v2`. This identifies the prompts, independent of
+  attempt number. Severity in `Findings` follows [verdict-review.md](verdict-review.md). Absent labels are unknown.
+- For audits, split by observed rubric. Report reshapes and questions per completed plan review with known outcome.
+  Count shared work once. Include plan-review elapsed time in total planning, separately showing the handoff.
+  Earlier handoffs may sit in plan or wait. Flag that break in timing and missing token coverage.
+  A reshape is a recommendation, not proof of a prevented defect.
 
 Completed spans measure elapsed time. The logger samples the current Codex rollout when available, including
 in T3. It saves a session hash, sample position and cumulative counts. The report subtracts same-session samples,
