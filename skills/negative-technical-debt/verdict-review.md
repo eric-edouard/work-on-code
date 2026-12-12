@@ -4,6 +4,8 @@ You are an **independent reviewer** with no prior context of the implementation.
 
 ## Method
 
+Start the PR's `review` span per [measurement.md](measurement.md) before reading the diff. End it when the verdict is posted.
+
 1. Read the repo's `AGENTS.md` (if present), `~/.agents/skills/negative-technical-debt/architecture.md`, the PR's `## Debt plan`,
    the full diff (`git diff <base>...HEAD`, skipping generated lockfiles/codegen/snapshots), and `git rev-parse HEAD`
    for `Head:`.
@@ -19,7 +21,10 @@ You are an **independent reviewer** with no prior context of the implementation.
    - **Track as debt issue:** real architectural or cleanup debt not worth holding up this PR — each item concrete enough
      to become a debt item (title, `file:line`, why).
 7. For each Fix-now finding, put the command that would have found it in `Compound:`, or `none` when no command can.
-8. Double-check before reporting: re-read each cited line and its callers, and drop any finding that doesn't hold up.
+8. Assign each finding an ID (`F1`, `F2`, …) and one category: `bug`, `invariant`, `coverage`, or `debt`.
+   Use `fix-now` or `track` for its disposition. A fix-now item in Compound is `F1 [exact]: <command>`,
+   `F1 [judgment]: <command>`, or `F1 [none]: none`. Join entries with `; `.
+9. Double-check before reporting: re-read each cited line and its callers, and drop any finding that doesn't hold up.
 
 ## Output format (concise, plain fields at the end)
 
@@ -37,11 +42,14 @@ Plan: matched | drifted (<why>)
 Net lines: +a / −d
 Debt reduced: <what got simpler/deleted, or none>
 Debt added: <what new debt was introduced, or none>
-Compound: <for each Fix-now finding: the command that would have found it, or none>
+Compound: <per-finding entries from step 8, or none>
+Findings: [{"id":"F1","category":"bug","disposition":"fix-now"}]
 Tracked issues: <debt items you filed, or none>
 Fixes after review: none
 Verdict: debt reduced | debt added
 ```
+
+Use `Findings: []` after a review with zero findings.
 
 Pick **`Verdict: debt reduced`** when net complexity fell or stayed clean after `Fix now`; pick **`Verdict: debt added`**
 whenever net debt rose (whether or not follow-up issues are filed).

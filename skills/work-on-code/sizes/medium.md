@@ -20,11 +20,14 @@ One warm thread: read → plan → build → PR → independent review & verdict
 
 ## Steps
 
-1. **Plan:** write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk (always) or
+Record actual plan, build, wait, review and fix boundaries per the debt skill's `measurement.md`. Link the run
+to the PR when it opens. For a bug-fix PR, use the same guide to record evidence of a bug that escaped.
+
+1. **Plan:** start the plan span and write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk (always) or
    non-trivial normal-risk features: a fresh plan reviewer first (`negative-technical-debt`, "Plan review").
-2. **Build** in this thread; sign commits with the trailers. Tests per risk (`../SKILL.md`).
+2. **Build** in this thread in its own span; sign commits with the trailers. Tests per risk (`../SKILL.md`).
 3. **Review:** push and open the PR. When `big.md` owns review and merge, stop here and return the PR url and head
    sha; otherwise spawn the one fresh reviewer and stay idle until it reports (`negative-technical-debt`, "Review").
-4. **Fix** handed-back items here, list them on `Fixes after review:`, apply `Compound:`.
+4. **Fix** handed-back items here in a fix span, list them on `Fixes after review:`, apply `Compound:`.
 5. **Log and merge:** log the run; merge through the repo's merge door, else `gh pr merge --match-head-commit <sha>`.
    When a review-gated workflow owns the merge, stop at the verdict and return the PR url and head sha.

@@ -24,6 +24,8 @@ Under `ship`, these are the only questions; everything after runs unattended.
   ending with `## Debt plan`, batched as the user chose, each PR listing the files, areas and tests it owns (written
   before any PR's plan; no file owned twice). No GitHub planning issues, no workflow swarms.
 - Is the only one talking to the user. It writes no code, not even a lint fix: every code change goes to a builder.
+- Measure each PR in its builder and reviewer sessions per the debt skill's `measurement.md`. Shared planning
+  stays unlinked. Record orchestrator waits against the PR when known.
 - Keeps its context small: tracker state, PR numbers and stages, decisions. Ticks the tracker the moment a step
   lands; a scope change is edited into the tracker with its why, never dropped silently.
 

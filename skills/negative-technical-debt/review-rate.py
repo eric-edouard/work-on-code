@@ -1,49 +1,322 @@
 #!/usr/bin/env python3
-# How much independent reviews still catch, per day: from each merged PR's `## Debt verdict` on GitHub.
-# A falling "found/PR" or "found/kLOC" means the gates are taking over the reviews' job.
-#   python3 -I review-rate.py [days=14] [owner,...=you on gh] [repo-substring]   (output stays local)
-import json, re, subprocess, sys
-from collections import defaultdict
-from datetime import date, timedelta
+# Local report. GitHub contributes merged verdicts, never receives local events.
+import json
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-DAYS = int(sys.argv[1]) if len(sys.argv) > 1 else 14
-OWNERS = ((sys.argv[2:3] or [""])[0] or subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True).stdout.strip()).split(",")
-ONLY = sys.argv[3] if len(sys.argv) > 3 else ""
-SINCE = (date.today() - timedelta(days=DAYS)).isoformat()
+PR = re.compile(r"https://github\.com/([a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*)/pull/([1-9][0-9]*)/?", re.I)
+REPO = re.compile(r"[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*", re.I)
+GATE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}", re.I)
+TREE = re.compile(r"dirty|[a-f0-9]{40}|[a-f0-9]{64}")
+MODEL = re.compile(r"[a-z0-9][a-z0-9_.:-]*(?:/[a-z0-9][a-z0-9_.:-]*)?", re.I)
+UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
+STAGES = ("plan", "build", "review", "fix", "wait")
+CATEGORIES = ("bug", "invariant", "coverage", "debt")
+DISPOSITIONS = ("fix-now", "track", "fixed-by-reviewer")
+UNKNOWN = "unknown"
+
+
+def match(pattern, value):
+    return pattern.fullmatch(value) if isinstance(value, str) else None
+
+
+def canonical_pr(value):
+    m = match(PR, value)
+    return f"https://github.com/{m[1].lower()}/pull/{m[2]}" if m else None
+
+
+def repo_of(pr):
+    return PR.fullmatch(pr)[1]
+
+
+def read_runs(path=None):
+    path = path or Path.home() / ".agents/work-on-code-runs.jsonl"
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            rows, skipped = [], 0
+            for line in stream:
+                try:
+                    row = json.loads(line)
+                    at = datetime.fromisoformat(row["at"].replace("Z", "+00:00"))
+                    if not at.tzinfo:
+                        raise ValueError("missing timezone")
+                    rows.append((at.astimezone(timezone.utc), row))
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    skipped += 1
+            return rows, skipped
+    except FileNotFoundError:
+        return [], 0
+
 
 def gh(*args):
     return json.loads(subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout or "[]")
 
+
 def field(body, name):
-    m = re.search(rf"^{name}:(.*)$", body, re.M)
-    return m.group(1) if m else ""
+    m = re.search(rf"^{name}:[ \t]*(.*)$", body, re.M)
+    return m[1].strip() if m else ""
 
-def row(pr, body):
-    fixes = len(re.findall(r"\b[0-9a-f]{7,40}\b", field(body, "Fixes after review")))
-    issues = len(re.findall(r"(?:#|/issues/)\d+|\b[A-Z]+-\d+\b", field(body, "Tracked issues")))
-    risk = field(body, "Risk") or field(body, "Track")  # Track: was the old name
-    track = next((t for t in ("strict", "normal") if t in risk.replace("default", "normal")), "other")
-    return pr["mergedAt"][:10], track, pr["additions"] + pr["deletions"], fixes, issues
 
-def summary(rows):
-    n = len(rows); kloc = sum(r[2] for r in rows) / 1000; fixes = sum(r[3] for r in rows); issues = sum(r[4] for r in rows)
-    fixed = sum(1 for r in rows if r[3]); found = fixes + issues
-    return (f"{n:4} PRs {kloc:7.1f} kLOC  fixed-after-review {fixed:3} ({100 * fixed // n:2}%)  "
-            f"fix-commits {fixes:3}  debt-issues {issues:3}  found/PR {found / n:.2f}  found/kLOC {found / max(kloc, 0.1):.2f}")
+def section(body, name):
+    parts = re.split(rf"(?m)^## {name}[ \t]*$", body or "", maxsplit=1)
+    return re.split(r"(?m)^## ", parts[1], maxsplit=1)[0] if len(parts) > 1 else ""
+
+
+def records(body, name):
+    try:
+        rows = json.loads(field(body, name))
+        if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+            return rows
+    except ValueError:
+        pass
+    return None
+
+
+def findings(verdict):
+    rows = records(verdict, "Findings")
+    if rows is None:
+        return None
+    compound = dict(re.findall(r"(?:^|; )(?P<id>F[1-9][0-9]*) \[(exact|judgment|none)\]:", field(verdict, "Compound")))
+    fixes = field(verdict, "Fixes after review")
+    builder_fixes = {key for ids in re.findall(r"\b[0-9a-f]{7,64} \[(F[1-9][0-9]*(?:,F[1-9][0-9]*)*)\]", fixes)
+                     for key in ids.split(",")}
+    found = {}
+    for row in rows:
+        key, category, disposition = (row.get(k) for k in ("id", "category", "disposition"))
+        if not match(re.compile(r"F[1-9][0-9]*"), key) or category not in CATEGORIES or disposition not in DISPOSITIONS:
+            return None
+        if disposition == "fix-now" and key in builder_fixes:
+            disposition = "fixed-by-builder"
+        value = (category, disposition, compound.get(key, UNKNOWN) if disposition != "track" else None)
+        if key in found and found[key] != value:
+            return None
+        found[key] = value
+    return list(found.values())
+
+
+def escapes(body):
+    rows = records(section(body, "Escaped bugs"), "Escapes")
+    if rows is None:
+        return {}
+    result = {}
+    for row in rows:
+        evidence = row.get("evidence")
+        if not match(re.compile(r"https://[a-z0-9.-]+/[^\s<>\x00-\x1f\x7f]+", re.I), evidence):
+            continue
+        introducing = canonical_pr(row.get("introducedBy"))
+        missed = row.get("missedControl")
+        result[evidence] = (introducing, missed if missed in ("gate", "review", "both", "other") else UNKNOWN)
+    return result
+
+
+def risk_of(value):
+    m = re.match(r"(strict|normal|default)\b", value or "") if isinstance(value, str) else None
+    return m[1].replace("default", "normal") if m else UNKNOWN
+
+
+def model_of(value):
+    return value if match(MODEL, value) else UNKNOWN
+
+
+def int_at_least_zero(value):
+    return type(value) is int and value >= 0
+
+
+def counter(row):
+    value = row.get("counter")
+    if isinstance(value, dict) and match(re.compile(r"[a-f0-9]{64}"), value.get("source")) and int_at_least_zero(value.get("tokens")):
+        return value["source"], value["tokens"]
+    return None
+
+
+def measured_stages(rows, links):
+    starts, ends = {}, {}
+    for at, row in rows:
+        if row.get("event") != "stage":
+            continue
+        if match(UUID, row.get("span")) and row.get("stage") in STAGES:
+            starts.setdefault(row["span"], (at, row))
+        elif match(UUID, row.get("end")):
+            ends.setdefault(row["end"], (at, row))
+
+    by_source = defaultdict(list)
+    spans = []
+    for key, (at, row) in starts.items():
+        run = row.get("run")
+        pr = canonical_pr(row.get("pr")) or (links.get(run) if match(UUID, run) else None)
+        end_at, end_row = ends.get(key, (None, {}))
+        seconds = (end_at - at).total_seconds() if end_at and end_at >= at else None
+        tokens = None
+        stage = row["stage"]
+        start_counter, end_counter = counter(row), counter(end_row)
+        if stage != "wait" and seconds is not None and start_counter and end_counter:
+            source, start_tokens = start_counter
+            if source == end_counter[0] and start_tokens <= end_counter[1]:
+                tokens = end_counter[1] - start_tokens
+                by_source[source].append((at, end_at, key))
+        repo = row.get("repo")
+        spans.append((key, pr, repo.lower() if match(REPO, repo) else "", at, stage, seconds, tokens, model_of(row.get("model"))))
+
+    overlapping = set()
+    for intervals in by_source.values():
+        latest_end, latest_key = None, None
+        for at, end_at, key in sorted(intervals):
+            if latest_end and at < latest_end:
+                overlapping.update((latest_key, key))
+            if not latest_end or end_at > latest_end:
+                latest_end, latest_key = end_at, key
+    for key, pr, repo, at, stage, seconds, tokens, model in spans:
+        yield pr, repo, at.date(), stage, seconds, None if key in overlapping else tokens, model
+
+
+def merged_prs(since, owners, only):
+    owners = owners or gh("api", "user")["login"]
+    repos = sorted({p["repository"]["nameWithOwner"] for owner in owners.split(",")
+                    for heading in ('"Debt verdict"', '"Escaped bugs"') for p in gh(
+                        "search", "prs", "--owner", owner, "--merged", "--merged-at", f">={since}", heading,
+                        "--limit", "1000", "--json", "repository") if p["repository"]["nameWithOwner"]})
+    for repo in repos:
+        if only in repo.lower():
+            yield from gh("pr", "list", "-R", repo, "--state", "merged", "--limit", "1000", "--search", f"merged:>={since}",
+                          "--json", "url,body,mergedAt,additions,deletions")
+
+
+def cost(values, unit):
+    known = [value for value in values if value is not None]
+    total = "missing"
+    if known:
+        value = sum(known)
+        total = str(value) if unit == "" else f"{value:.3f}".rstrip("0").rstrip(".") + unit
+    return f"{total} ({len(known)}/{len(values)}{' partial' if 0 < len(known) < len(values) else ''})"
+
+
+def report(rows, merged, since, only="", skipped=0):
+    prs, links, conflicts = {}, {}, set()
+    gates = defaultdict(Counter)
+    seen_gates = set()
+    rows = sorted(rows, key=lambda item: item[0])
+    for at, row in rows:
+        day, event = at.date(), row.get("event")
+        pr, repo, gate, code = canonical_pr(row.get("pr")), row.get("repo"), row.get("gate"), row.get("code")
+        tree = row.get("tree")
+        if (event == "gate" and day >= since and match(REPO, repo) and only in repo.lower()
+                and match(GATE, gate) and match(TREE, tree) and type(code) is int and code > 0):
+            entry = (at, repo.lower(), gate, code, tree, str(row.get("app")))
+            if entry not in seen_gates:
+                gates[repo.lower(), day][gate, code] += 1
+                seen_gates.add(entry)
+        if not pr or only not in repo_of(pr):
+            continue
+        if event in ("link", "pr"):
+            prs[pr] = {**prs.get(pr, {}), **row, "day": day}
+        run = row.get("run")
+        if event == "link" and match(UUID, run):
+            if links.setdefault(run, pr) != pr:
+                conflicts.add(run)
+    for run in conflicts:
+        del links[run]
+
+    for item in merged:
+        pr = canonical_pr(item.get("url"))
+        if not pr or only not in repo_of(pr):
+            continue
+        body = item.get("body") or ""
+        verdict = section(body, "Debt verdict")
+        escaped = escapes(body)
+        if pr in prs or verdict or escaped:
+            prs[pr] = {**prs.get(pr, {}), "day": datetime.fromisoformat(item["mergedAt"]).astimezone(timezone.utc).date(),
+                       "debt": verdict, "escapes": escaped, "loc": item["additions"] + item["deletions"]}
+
+    stages = defaultdict(lambda: defaultdict(list))
+    unlinked = 0
+    for pr, repo, day, stage, seconds, tokens, model in measured_stages(rows, links):
+        if pr and only in repo_of(pr):
+            prs.setdefault(pr, {"day": day})
+            stages[pr][stage].append((seconds, tokens, model))
+        elif pr is None and day >= since and only in repo:
+            unlinked += 1
+
+    groups = defaultdict(list)
+    for pr, item in prs.items():
+        if item["day"] >= since:
+            verdict = item.get("debt", "")
+            risk = risk_of(field(verdict, "Risk") or field(verdict, "Track") or item.get("risk"))
+            groups[repo_of(pr), item["day"], risk].append(pr)
+
+    print(f"Daily workflow report since {since} UTC | unreadable rows {skipped} | unlinked stage starts {unlinked}")
+    print("PRs use merge day when available. Timing and token coverage is measured spans / recorded starts.")
+    for repo, day in sorted({key[:2] for key in groups} | gates.keys()):
+        gate_counts = gates.get((repo, day), {})
+        print(f"\n{repo}  {day}  gate failures {sum(gate_counts.values())} recorded")
+        for (gate, code), count in sorted(gate_counts.items()):
+            print(f"  {gate} (exit {code}) {count}")
+        for _, _, risk in sorted(key for key in groups if key[:2] == (repo, day)):
+            group = sorted(groups[repo, day, risk])
+            breakdown = Counter()
+            findings_coverage = Counter()
+            finding_counts = Counter()
+            legacy_fixes = legacy_fixed_prs = legacy_issues = legacy_prs = legacy_loc = 0
+            for pr in group:
+                item = prs[pr]
+                verdict = item.get("debt", "")
+                size = field(verdict, "Size") or item.get("size", UNKNOWN)
+                size = size if size in ("small", "medium", "big") else UNKNOWN
+                stage_models = {stage: sorted({m for _, _, m in spans if m != UNKNOWN}) for stage, spans in stages[pr].items()}
+                builder = ", ".join(stage_models.get("build", [])) or model_of(item.get("model") or field(verdict, "Signed").split(" ", 1)[0])
+                reviewer = ", ".join(stage_models.get("review", [])) or model_of(field(verdict, "Reviewed-by").split(" ", 1)[0])
+                breakdown[size, builder, reviewer] += 1
+                found = findings(verdict)
+                findings_coverage["measured" if found is not None else "missing"] += 1
+                if found is not None:
+                    finding_counts.update(found)
+                elif verdict:
+                    legacy_prs += 1
+                    legacy_loc += item["loc"]
+                    fixes = len(re.findall(r"\b[0-9a-f]{7,64}\b", field(verdict, "Fixes after review")))
+                    legacy_fixes += fixes
+                    legacy_fixed_prs += bool(fixes)
+                    legacy_issues += len(re.findall(r"(?:#|/issues/)\d+|\b[A-Z]+-\d+\b", field(verdict, "Tracked issues")))
+            escaped_count = sum(len(prs[pr].get("escapes", {})) for pr in group)
+            print(f"  {risk} | {len(group)} PRs | findings coverage {findings_coverage['measured']}/{len(group)} | escaped bugs documented {escaped_count}")
+            for (size, builder, reviewer), count in sorted(breakdown.items()):
+                print(f"    {size} | builder {builder} | reviewer {reviewer} | {count} PRs")
+            for (category, disposition, gateability), count in sorted(finding_counts.items()):
+                print(f"    {category} / {disposition} / gateability {gateability or 'n/a'} | {count}")
+            if legacy_prs:
+                print(f"    legacy proxies | {legacy_prs} verdicts, {legacy_loc / 1000:g} kLOC, {legacy_fixes} fix commits across {legacy_fixed_prs} PRs, {legacy_issues} debt issues")
+            for pr in group:
+                item = prs[pr]
+                print(f"    {pr}")
+                for stage in STAGES:
+                    spans = stages[pr].get(stage, [])
+                    if not spans:
+                        print(f"      {stage} missing (no start)")
+                        continue
+                    timing = cost([s[0] for s in spans], "s")
+                    tokens = "" if stage == "wait" else f" | tokens {cost([s[1] for s in spans], '')}"
+                    print(f"      {stage} {timing}{tokens}")
+                for evidence, (introducing, missed) in sorted(item.get("escapes", {}).items()):
+                    print(f"      escaped bug {evidence} | introducing PR {introducing or UNKNOWN} | missed control {missed}")
+
 
 if __name__ == "__main__":
-    repos = sorted({p["repository"]["nameWithOwner"] for o in OWNERS for p in gh(
-        "search", "prs", "--owner", o, "--merged", "--merged-at", f">={SINCE}", '"Debt verdict"',
-        "--limit", "1000", "--json", "repository")} - {""})
-    rows = defaultdict(list)
-    for repo in (r for r in repos if ONLY in r):
-        for pr in gh("pr", "list", "-R", repo, "--state", "merged", "--limit", "1000", "--search", f"merged:>={SINCE}",
-                     "--json", "body,mergedAt,additions,deletions"):
-            parts = re.split(r"(?m)^## Debt verdict\b", pr["body"], maxsplit=1)
-            if len(parts) > 1:
-                rows[repo].append(row(pr, parts[1]))
-    for repo, rs in sorted(rows.items()):
-        print(f"\n{repo}   total: {summary(rs)}")
-        for day in sorted({r[0] for r in rs}):
-            for track in sorted({r[1] for r in rs if r[0] == day}):
-                print(f"  {day} {track:8} {summary([r for r in rs if r[0] == day and r[1] == track])}")
+    # Positional arguments are kept for the existing CLI. --local never calls gh.
+    local = "--local" in sys.argv[1:]
+    args = [arg for arg in sys.argv[1:] if arg != "--local"]
+    if len(args) > 3 or "--help" in args:
+        print("usage: python3 -I review-rate.py [days=14] [owner,...] [repo-substring] [--local]")
+        sys.exit(0 if "--help" in args else 1)
+    days, owners, only = (args + [None] * 3)[:3]
+    since = datetime.now(timezone.utc).date() - timedelta(days=int(days or 14))
+    only = (only or "").lower()
+    rows, skipped = read_runs()
+    try:
+        merged = list(merged_prs(since, owners, only)) if not local else []
+    except (OSError, subprocess.CalledProcessError):
+        print("GitHub verdicts unavailable. Showing local coverage.", file=sys.stderr)
+        merged = []
+    report(rows, merged, since, only, skipped)
