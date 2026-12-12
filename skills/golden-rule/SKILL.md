@@ -90,11 +90,11 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
 1. **Push branch & open PR** (the repo's `.githooks/pre-push` / CI runs deterministic checks).
 2. **Spawn one fresh independent reviewer** (prefer cross-provider when available, fallback to a native subagent
    that can edit; **no implementation context**: do not summarize your reasoning or justify choices). Its task, copied
-   as-is with the `<>` filled and nothing added (never "read-only" or "don't edit": it may fix small items):
+   as-is with the `<>` filled and nothing added (never "read-only", "don't edit", `architecture.md`, or
+   `review-fix.md` — `verdict-review.md` reveals each step when it applies):
    `Review <PR url> for technical debt. Checkout: <repo path>, base <base>, head <sha>. Read
-   ~/.agents/skills/golden-rule/verdict-review.md and ~/.agents/skills/golden-rule/architecture.md and follow them:
-   post the ## Debt verdict, file the debt items, then fix the small Fix-now items yourself as review-fix.md allows,
-   or hand them back.` Add the parent issue only if the PR says `Part of` / `Closes #N`.
+   ~/.agents/skills/golden-rule/verdict-review.md and follow it end to end.`
+   Add the parent issue only if the PR says `Part of` / `Closes #N`.
    Stay idle (no commits) until it reports.
 3. **Act on what it hands back (no confirm loop):**
    - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic

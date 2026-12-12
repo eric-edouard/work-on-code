@@ -47,6 +47,7 @@ whenever net debt rose (whether or not follow-up issues are filed).
 
 ## Post it
 
-File each `Track as debt issue` item as `~/.agents/skills/golden-rule/SKILL.md` **Filing debt** says, then post the
-verdict as the PR's `## Debt verdict` section (`gh pr edit`, keeping the rest of the body). Then, and only then, read
-`~/.agents/skills/golden-rule/review-fix.md`.
+If you have `Track as debt issue` items, file each one as `~/.agents/skills/golden-rule/SKILL.md` **Filing debt**
+says. Post the verdict as the PR's `## Debt verdict` section (`gh pr edit`, keeping the rest of the body). Only after
+posting the verdict, if you have `Fix now` items, read `~/.agents/skills/golden-rule/review-fix.md` and follow it;
+otherwise report your verdict and stop.
