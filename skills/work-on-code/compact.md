@@ -1,3 +1,3 @@
-Keep: the tracker's path (PLAN.md at the branch root) and that it is the source of truth; the goal; each PR's number and stage; decisions and why; the user's open asks.
-Drop: file contents, diffs, logs, command output, and any copy of the tracker's items.
-After compaction, re-read the tracker before acting.
+Keep the exact absolute path and owning branch of the active plan, goal, PR stages, decisions and reasons, open asks and any unpushed changes.
+Drop diffs, logs, command output and duplicate file contents.
+After compaction, follow `~/.agents/skills/work-on-code/plan.md` Resume before acting.

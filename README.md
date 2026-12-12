@@ -8,6 +8,7 @@ Agent skills for building code under one rule: **every change leaves less techni
 - **`negative-technical-debt`**: the debt plan, one fresh independent reviewer (cross-provider when available), the
   `## Debt verdict` (`debt reduced` or `debt added`, plus tracked debt items), and telemetry (`log.ts`, `audit.py`,
   `review-rate.py`). Other workflows load it on its own.
+- [Permanent plans](skills/work-on-code/plan.md) keep decisions, milestones and outcomes together in version control.
 - Deterministic checks (the repo's check script, tests, CI) are the hard gate; no confirm loops.
 
 ```bash
