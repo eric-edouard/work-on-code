@@ -61,9 +61,17 @@ def field(body, name):
     return m[1].strip() if m else ""
 
 
-def section(body, name):
-    parts = re.split(rf"(?m)^## {name}[ \t]*$", body or "", maxsplit=1)
-    return re.split(r"(?m)^## ", parts[1], maxsplit=1)[0] if len(parts) > 1 else ""
+def section(body, name, subheadings=()):
+    body = (body or "").replace("\r\n", "\n")
+    start = None
+    for heading in re.finditer(r"(?m)^(#{1,2})[ \t]+(.+)$", body):
+        level, title = heading[1], heading[2].strip()
+        if start is None:
+            if level == "##" and title == name:
+                start = heading.end()
+        elif level == "#" or title not in subheadings:
+            return body[start:heading.start()]
+    return body[start:] if start is not None else ""
 
 
 def records(body, name):
@@ -225,7 +233,7 @@ def report(rows, merged, since, only="", skipped=0):
         if not pr or only not in repo_of(pr):
             continue
         body = item.get("body") or ""
-        verdict = section(body, "Debt verdict")
+        verdict = section(body, "Debt verdict", ("Fix now", "Track as debt issue"))
         escaped = escapes(body)
         if pr in prs or verdict or escaped:
             prs[pr] = {**prs.get(pr, {}), "day": datetime.fromisoformat(item["mergedAt"]).astimezone(timezone.utc).date(),

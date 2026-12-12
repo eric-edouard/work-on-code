@@ -104,5 +104,26 @@ Escapes: [{"evidence":"https://github.com/example/project/issues/4","introducedB
         self.assertIsNone(findings('Findings: [{"id":"F1","category":"bug","disposition":"invalid"}]'))
 
 
+    def test_verdict_headings_preserve_current_and_legacy_fields(self):
+        prefix = "## Summary\nRisk: strict\n## Debt verdict\n## Fix now\nNone.\n## Track as debt issue\nNone.\n"
+        suffix = '## Escaped bugs\nFindings: [{"id":"F1","category":"bug","disposition":"fix-now"}]\n'
+        for fields, coverage in [
+            ("```\nRisk: normal\nFindings: []\nVerdict: debt reduced\n```\n", "1/1"),
+            ("Track: default\nFixes after review: abcdef1\nTracked issues: #5\nVerdict: debt reduced\n", "0/1"),
+        ]:
+            for newline in ("\n", "\r\n"):
+                with self.subTest(coverage=coverage, newline=newline):
+                    body = (prefix + fields + suffix).replace("\n", newline)
+                    pr = {"url": PR, "mergedAt": NOW, "body": body, "additions": 1, "deletions": 0}
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        REPORT["report"]([], [pr], date(2026, 1, 2))
+                    result = output.getvalue()
+                    self.assertIn(f"normal | 1 PRs | findings coverage {coverage}", result)
+                    if coverage == "0/1":
+                        self.assertIn("1 fix commits across 1 PRs, 1 debt issues", result)
+                    self.assertNotIn("bug / fix-now", result)
+
+
 if __name__ == "__main__":
     unittest.main()
