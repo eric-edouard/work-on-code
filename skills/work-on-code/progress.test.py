@@ -1,10 +1,12 @@
+import io
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from progress import bar, milestones
+from progress import bar, milestones, reconcile
 
 
 class ProgressTest(unittest.TestCase):
@@ -19,6 +21,27 @@ class ProgressTest(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(milestones(plan), "1/2")
+
+    def test_reconcile(self):
+        with tempfile.TemporaryDirectory() as root:
+            plan = Path(root) / "plan.md"
+            plan.write_text("## Milestones\n- [x] M1 A · D01\n- [ ] M2 B · D01\n", encoding="utf-8")
+            self.assertEqual(reconcile(plan), "- [x] M1 A\n- [ ] M2 B")
+            a = {"step": "M1 A", "status": "completed"}
+            b = {"text": "M2 B", "status": "running"}
+            def check(items):
+                return reconcile(plan, io.StringIO(json.dumps(items)))
+            self.assertEqual(check([a, b]), "Milestones match")
+            for stale in ([b, a], [a], [], [a, a], [a, dict(b, status="completed")],
+                          [a, dict(b, status="unexpected")], [a, dict(b, text="Renamed")]):
+                with self.assertRaises(ValueError):
+                    check(stale)
+            plan.write_text("## Milestones\n- [ ] M1 A\n- [ ] M2 B\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check([a, b])
+            plan.write_text("## Milestones\n- [ ] A · D01\n- [ ] A · D02\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                reconcile(plan)
 
     def test_no_false_completion(self):
         self.assertEqual(bar("~99%", 5), "🟩🟩🟩🟩⬜ ~99%")

@@ -1,11 +1,12 @@
 """Render one Markdown checkpoint from coordinator-supplied facts. No saved state."""
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
 
-def milestones(path):
+def tasks_from_plan(path):
     """Only count top-level tasks under the plan's Milestones heading."""
     active = False
     fence = None
@@ -18,9 +19,35 @@ def milestones(path):
             fence = match[1]
         elif re.match(r"^#{1,2}\s", line):
             active = line.strip().lower() == "## milestones"
-        elif active and (match := re.match(r"^[-*+] \[([ xX])\](?:\s|$)", line)):
-            tasks.append(match[1] != " ")
+        elif active and (match := re.match(r"^[-*+] \[([ xX])\]\s+(.+)", line)):
+            tasks.append((match[2].split(" · ", 1)[0].strip(), match[1] != " "))
+    return tasks
+
+
+def milestones(path):
+    tasks = [done for _, done in tasks_from_plan(path)]
     return f"{sum(tasks)}/{len(tasks)}" if tasks else "?"
+
+
+def reconcile(path, snapshot=None):
+    tasks = tasks_from_plan(path)
+    if not tasks or len({name for name, _ in tasks}) != len(tasks):
+        raise ValueError("Expected distinct milestone labels under ## Milestones")
+    if snapshot is None:
+        return "\n".join(f"- [{'x' if done else ' '}] {name}" for name, done in tasks)
+    steps = json.load(snapshot)
+    if not isinstance(steps, list):
+        raise ValueError("Expected a JSON list of native steps")
+    actual = []
+    for item in steps:
+        if not isinstance(item, dict) or item.get("status") not in (
+            "pending", "running", "in_progress", "completed"
+        ):
+            raise ValueError("Unknown native step status")
+        actual.append((item.get("text", item.get("step")), item["status"] == "completed"))
+    if actual != tasks:
+        raise ValueError("Native tasks differ. Reconcile labels, order and completion with --tasks.")
+    return "Milestones match"
 
 
 def bar(value, width):
@@ -68,8 +95,19 @@ if __name__ == "__main__":
     source.add_argument("--overall", default="?", help="done/total, ~integer%% estimate, or ?")
     parser.add_argument("--wave")
     parser.add_argument("--done")
-    parser.add_argument("--next", required=True)
+    parser.add_argument("--next")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tasks", action="store_true", help="Show the native task projection")
+    mode.add_argument("--check", action="store_true", help="Check native steps from stdin")
     try:
-        print(render(parser.parse_args(), [] if sys.stdin.isatty() else sys.stdin))
+        args = parser.parse_args()
+        if args.tasks or args.check:
+            if not args.plan:
+                parser.error("--tasks and --check require --plan")
+            print(reconcile(args.plan, sys.stdin if args.check else None))
+        elif args.next:
+            print(render(args, [] if sys.stdin.isatty() else sys.stdin))
+        else:
+            parser.error("A checkpoint needs --next")
     except (OSError, ValueError) as error:
         parser.error(str(error))

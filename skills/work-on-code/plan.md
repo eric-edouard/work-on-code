@@ -23,6 +23,22 @@ private conversations or machine paths. Keep small plans brief.
 - Outcome: delivered scope, checks, limits and follow-ups.
 - End production plans with the debt skill's `## Debt plan`.
 
+## Native tasks
+
+Use the provider’s task tools when available, including outside plan mode. The dated plan owns scope and
+completion. For each top-level box under `## Milestones`, start with a stable, unique short label before
+` · ` (e.g. `- [ ] M1 Import · D01`). Keep details after that separator.
+
+- Coordinator: mirror all labels in order. Only checked boxes are complete. Mark actual work in progress
+  within provider limits. Workers track their own subtasks without replacing the coordinator list.
+- On start, resume, handoff, scope changes, reopening and before reporting, compare the native list with
+  the plan. Verify conflicting evidence, update the plan first, then repair the list with native tools.
+  Report unresolved drift. If the host lacks task tools, continue from the plan alone.
+- `python3 ~/.agents/skills/work-on-code/progress.py --plan PATH --tasks` prints the expected checklist.
+  When a fresh snapshot is available, use `--check` instead with a JSON array on stdin (text or step,
+  status pending/running/in_progress/completed). It checks order, labels and completion. Never invent
+  a snapshot or send a separate model turn to check it.
+
 ## Update before acting
 
 Capture consequential decisions immediately during planning and execution, including corrections, rejected

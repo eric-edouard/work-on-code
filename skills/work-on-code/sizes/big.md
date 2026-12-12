@@ -44,7 +44,7 @@ Mobile|?|Waiting on sync
 ROWS
 ```
 
-Use the exact plan or replace `--plan PATH` with `--overall '~60%'` or a fraction. Omit rows for solo work.
+Use the exact plan for totals. Only without a plan, use `--overall` with a fraction or labelled estimate. Omit rows for solo work.
 Pass trusted Markdown links as supplied by the host. Keep literal pipes out of the work label.
 
 ## Plan review
