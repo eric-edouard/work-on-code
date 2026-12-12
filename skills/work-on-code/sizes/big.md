@@ -26,6 +26,27 @@ Under `ship`, these are the only questions; everything after runs unattended.
   sourcing once on a separate run with `--shared yes`. Never link it to a PR. Record orchestrator waits against the PR when known.
 - Ticks the plan the moment a step lands; a scope change is edited into the plan with its why, never dropped silently.
 
+## Chat checkpoints
+
+End meaningful coordinator updates with one compact Markdown checkpoint. Include it on status requests,
+wave changes, blockers and completion wakes that change the plan. Batch simultaneous results. Never start
+a turn just to report. Keep required handoff lines last.
+
+Show overall progress, wave, completed work in one line, active rows (work, progress, status), then next.
+Link agents and PRs when available. Name what each is waiting for. Use verified counts, label estimates
+with ~ and use ? for unknowns. Count merged milestones separately from final verification.
+Use the bundled formatter or write the same layout directly if unavailable. No host integration required.
+
+```sh
+python3 ~/.agents/skills/work-on-code/progress.py --plan plan/YYYY-MM-DD-name.md --wave 'Wave 2' --done 'Storage merged' --next 'Review sync' <<'ROWS'
+Sync|2/3|Testing
+Mobile|?|Waiting on sync
+ROWS
+```
+
+Use the exact plan or replace `--plan PATH` with `--overall '~60%'` or a fraction. Omit rows for solo work.
+Pass trusted Markdown links as supplied by the host. Keep literal pipes out of the work label.
+
 ## Plan review
 
 Before any build, follow negative-technical-debt’s “Plan review” once for the whole shared plan on the shared run.
