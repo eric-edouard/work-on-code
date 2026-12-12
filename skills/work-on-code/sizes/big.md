@@ -1,20 +1,18 @@
 # Big: more than one PR
 
-One warm thread orchestrates; builders each run one PR as `medium.md`; a fresh reviewer checks each PR; this
-thread merges. **Negative technical debt here:** a reviewed plan before any builder, then each PR's own debt plan,
-review and verdict; the epic closes only when every box is merged.
+Keep sequential PRs and their fixes in this warm thread. Follow `medium.md` per PR, with one shared plan
+review and a fresh independent review and verdict for every PR. This thread merges in tracker order.
 
-Builders and reviewers run as visible child threads: T3's `delegate_task` when available, else the host's own
-subagents (in their own worktrees when the host supports it).
+Delegate builds only for independent work that can run concurrently or when the user asks. Keep one stream here.
+Use visible child threads for delegated builds and independent reviews (T3 `delegate_task` when available,
+otherwise native subagents).
 
 ## Two questions first (native ask tool, before any builder)
 
-1. **Batching:** recommend aggressive batching by default: the fewest cohesive PRs (1–2 unless one would exceed
-   medium's PR size, no serial dependent chains). Say why: fewer PRs means fewer independent reviews and cold
-   builders, so it goes faster and spends fewer tokens; the cost is a bigger scope per review, so each review may be a
-   little less thorough. Options: aggressive (recommended), balanced, granular.
-2. **Models per step** (plan review, builders, PR reviews): the picks from "Picking models" in `../SKILL.md` as the
-   recommended option, plus the alternatives found with their quota left.
+1. **Batching**. Recommend aggressive batching (the fewest cohesive PRs within medium's size limit).
+   Explain that fewer reviews save time and tokens but broader reviews can miss details. Offer balanced and granular too.
+2. **Models**. Recommend picks from "Picking models" in `../SKILL.md` for plan review, PR reviews and any
+   delegated builds. Give alternatives with remaining quota. Keep this thread on the user's model.
 
 Under `ship`, these are the only questions; everything after runs unattended.
 
@@ -22,8 +20,8 @@ Under `ship`, these are the only questions; everything after runs unattended.
 
 - Holds the tracker: `PLAN.md` at its branch root, one checkbox per PR, each with `Blocked by:` (items or `none`),
   ending with `## Debt plan`, batched as the user chose, each PR listing the files, areas and tests it owns (written
-  before any PR's plan; no file owned twice). No GitHub planning issues, no workflow swarms.
-- Is the only one talking to the user. It writes no code, not even a lint fix: every code change goes to a builder.
+  before any PR's plan, with disjoint files for concurrent builds). No GitHub planning issues, no workflow swarms.
+- Handles user communication and builds the next dependent PR here as soon as it is unblocked.
 - Measure each PR in its builder and reviewer sessions per the debt skill's `measurement.md`. Mark shared planning and
   sourcing once on a separate run with `--shared yes`. Never link it to a PR. Record orchestrator waits against the PR when known.
 - Keeps its context small: tracker state, PR numbers and stages, decisions. Ticks the tracker the moment a step
@@ -35,9 +33,9 @@ Before any builder starts, a fresh cross-provider reviewer checks the whole `PLA
 includes a reviewed plan), told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check the plan
 against the repo. `Plan: reshape`: reshape the tracker first. `Questions:` not `none`: ask the user before building.
 
-## Builders
+## Delegated builds
 
-Choose at each assignment, including fixes. Weigh useful retained evidence against rediscovery cost, changed
+Weigh useful retained evidence against rediscovery cost, changed
 scope, previous failures and remaining capacity when visible. Never probe a model or use a fixed timeout to decide.
 
 - **Reuse** a reliable builder with relevant context and room for the work.
@@ -48,7 +46,7 @@ scope, previous failures and remaining capacity when visible. Never probe a mode
 
 ### Builder brief
 
-- One builder per unblocked PR, at most 4 at once, each in its own worktree, on the model the user picked.
+- Use separate worktrees for parallel builds, at most 4 builders total including this thread.
 - Its brief is self-contained: the user's decisions and constraints, the PR's scope, the files it must not touch, done
   checks, files and lines worth reading and what was ruled out. For fixes, continue on the existing PR branch
   at its verified head and return the new head after pushing. For new PRs: "Branch off up-to-date `origin/<default branch>` (or
@@ -64,16 +62,16 @@ scope, previous failures and remaining capacity when visible. Never probe a mode
 
 ## Review and merge
 
-1. When a builder reports its PR, start a fresh reviewer on the model picked for PR reviews (strict-risk PRs: the
+1. When each PR opens, start a fresh reviewer on the model picked for PR reviews (strict-risk PRs: the
    strongest), with only what `negative-technical-debt`'s "Review" lists plus the builder's worktree path. The builder
    stays idle until the reviewer reports.
-2. The reviewer posts the `## Debt verdict` and fixes small items itself or hands them back. Send handed-back items to
-   the builder chosen above, then wait for its push.
+2. The reviewer posts the `## Debt verdict` and fixes small items itself or hands them back. Fix your own PR here.
+   Return delegated fixes to the assigned builder and wait for its push.
 3. Merge yourself, in tracker order: read the verdict on the PR, then the repo's merge door, else
    `gh pr merge --match-head-commit <sha>`. Log it. Tick the tracker. When a review-gated caller owns the merge, leave
    reviewed PRs open with the verdict green (stacking dependent PRs off their upstream PR branch when needed) and hand
    back PR urls, head shas and merge order; merge in tracker order only after explicit human approval.
-4. Assign newly unblocked work using “Builders” above.
+4. Continue here unless independent PRs can run in parallel.
 
 ## Done
 
