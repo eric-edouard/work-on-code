@@ -36,7 +36,9 @@ class ReviewRateTest(unittest.TestCase):
         span(12, 6, None, "build", 56, None, run=RUN)
         event(7, "link", run=RUN, pr=PR.upper() + "/", size="medium", risk="normal")
         event(8, "link", run=RUN, pr=PR, size="medium", risk="normal")
-        span(13, 9, 11, "review", None, 60, pr=PR)
+        span(13, 9, 11, "review", None, 60, pr=PR, rubric="v2")
+        span(17, 25, 27, "plan-review", None, None, run=RUN, rubric="v2")
+        rows[-1][1].update(result="passes", questions="0")
         span(14, 9, 12, "wait", 56, 60, pr=PR)
         span(15, 16, 20, "fix", 200, 220, pr=PR)
         span(16, 17, 18, "fix", 203, 206, pr=PR)
@@ -51,7 +53,7 @@ Risk: strict (coverage)
 Reviewed-by: provider/reviewer
 Compound: F1 [exact]: check cmd; F2 [none]: none
 Fixes after review: abcdef2 [F2]
-Findings: [{"id":"F1","category":"bug","disposition":"fixed-by-reviewer"},{"id":"F2","category":"coverage","disposition":"fix-now"},{"id":"F3","category":"debt","disposition":"track"},{"id":"F4","category":"invariant","disposition":"fix-now"},{"id":"F4","category":"invariant","disposition":"fix-now"}]
+Findings: [{"id":"F1","category":"bug","severity":"P1","disposition":"fixed-by-reviewer"},{"id":"F2","category":"coverage","disposition":"fix-now"},{"id":"F3","category":"debt","disposition":"track"},{"id":"F4","category":"invariant","disposition":"fix-now"},{"id":"F4","category":"invariant","disposition":"fix-now"}]
 ## Escaped bugs
 Escapes: [{"evidence":"https://github.com/example/project/issues/4","introducedBy":"https://github.com/EXAMPLE/PROJECT/pull/6","missedControl":"gate"},{"evidence":"https://github.com/example/project/issues/5","introducedBy":null,"missedControl":"unknown"}]
 """
@@ -67,8 +69,9 @@ Escapes: [{"evidence":"https://github.com/example/project/issues/4","introducedB
             "unreadable rows 1", "example/other  2026-01-02  gate failures 2 recorded",
             "normal | 1 PRs | findings coverage 0/1", "1 fix commits across 1 PRs, 1 debt issues",
             "strict | 1 PRs | findings coverage 1/1 | escaped bugs documented 2",
-            "bug / fixed-by-reviewer / gateability exact | 1", "coverage / fixed-by-builder / gateability none | 1",
+            "bug / fixed-by-reviewer / gateability exact | 1 | severity P1", "coverage / fixed-by-builder / gateability none | 1 | severity unknown",
             "debt / track / gateability n/a | 1", "invariant / fix-now / gateability unknown | 1",
+            "codex/model rubric=v2 result=passes questions=0", "plan-review 2s (1/1) | tokens missing (0/1)",
             "plan 1s (1/1) | tokens 0 (1/1)", "build 3s (1/2 partial) | tokens 16 (1/2 partial)",
             "review 2s (1/1) | tokens missing (0/1)", "wait 3s (1/1)", "fix 5s (2/2) | tokens missing (0/2)",
             "introducing PR https://github.com/example/project/pull/6 | missed control gate",
@@ -102,6 +105,8 @@ Escapes: [{"evidence":"https://github.com/example/project/issues/4","introducedB
 
         span(1, "sourcing", run=RUN, shared="yes", model="provider/cheap", attempt="1")
         span(2, "plan", run=RUN, shared="yes")
+        span(6, "plan-review", run=RUN, shared="yes", rubric="v2", model="provider/plan")
+        rows[-1][1].update(result="reshape", questions="2")
         span(3, "plan", run=RUN[:-1]+"2")
         span(4, "build", pr=PR, builder="fresh", reason="failure", compaction="failed",
              attempt="2", escalated="yes", context="0")
@@ -110,6 +115,8 @@ Escapes: [{"evidence":"https://github.com/example/project/issues/4","introducedB
         with contextlib.redirect_stdout(output):
             REPORT["report"](rows + rows, [], date(2026, 1, 2))
         result = output.getvalue()
+        self.assertEqual(result.count("provider/plan rubric=v2 result=reshape questions=2"), 1)
+        self.assertNotIn("plan-review missing", result)
         self.assertEqual(result.count("Shared work"), 1)
         self.assertEqual(result.count("sourcing 1s"), 1)
         self.assertIn("unlinked stage starts 1", result)

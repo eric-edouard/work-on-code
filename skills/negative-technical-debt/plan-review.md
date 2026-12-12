@@ -1,15 +1,18 @@
 # Checking a plan
 
-You check a plan before any code is written, against one rule: every change leaves less technical debt than before.
-Architecture only. Read the repo's `AGENTS.md` and `docs/architecture.md`, spec or conception doc (if present), then run your own
-`rg` for each name and domain word the plan touches; do not trust its inventory. Do not edit anything.
+Review independently before code. Read the original requirements, repo instructions, architecture and spec if present.
+Search the live repo for each affected concept and caller yourself. Do not edit or delegate.
 
-Check the live codebase for:
-1. Existing concepts, modules, or helpers the plan should reuse instead of duplicating.
-2. Conflicts with current architecture or spec that should be reshaped before coding.
-3. Its `Behavior:` line: `rg` each deletion's and new limit's callers; a live caller the plan doesn't migrate, or a user-visible change it doesn't state, is a reshape.
-4. Every question in `~/.agents/skills/negative-technical-debt/architecture.md`, with `file:line` evidence.
+1. Map each requirement to a planned change and an observable acceptance check. Flag omissions, scope drift and
+   material decisions left to the builder. Preserve settled choices. Resolve technical questions from the repo.
+2. Try to break the approach with a reachable input or sequence. Trace it across the relevant interfaces, including
+   partial failure, retry, migration or rollout order where applicable. What test would expose the failure?
+3. Check every question in [architecture.md](architecture.md). Look for a simpler solution using existing owners
+   and helpers. Trace each deletion and new limit in the debt plan to callers and user-visible behavior.
+   An unmigrated caller or unstated behavior change requires a reshape.
 
-End with (under 300 words):
+Return under 300 words. Require changes only for concrete gaps. Cite the requirement or file:line, consequence
+and smallest correction. Do not invent objections to fill a quota.
+
 - `Plan: passes` or `Plan: reshape` (with each concrete change)
-- `Questions:` real product/design ambiguities that cannot be derived from the repo or spec, or `none`.
+- `Questions:` one per unresolved product or design decision that changes the plan, or `none`.

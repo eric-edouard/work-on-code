@@ -39,9 +39,10 @@ In T3 the thread id is `$T3CODE_THREAD_ID` and `t3_thread_read` on it gives the 
 
 ## Plan review
 
-A fresh independent reviewer (cross-provider when available; model per work-on-code's "Picking models"), read-only,
-told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check the plan against the repo.
-`Plan: reshape`: reshape first. `Questions:` not `none`: ask the user before building.
+Send one fresh independent reviewer (cross-provider when available, per work-on-code) the plan, checkout,
+original requirements (issue/spec link or relevant verbatim owner text) and instructions to read `~/.agents/skills/negative-technical-debt/plan-review.md`.
+Keep it read-only. The coordinator times the handoff per [measurement.md](measurement.md).
+On `Plan: reshape`, revise before building. Ask the owner any remaining `Questions:` first.
 
 ## Review
 
@@ -50,9 +51,9 @@ told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check
    **no implementation context**: do not summarize your reasoning or justify choices). Its task, copied as-is with the
    `<>` filled and nothing added (never "read-only", "don't edit", `architecture.md`, or `review-fix.md`:
    `verdict-review.md` reveals each step when it applies):
-   `Review <PR url> for technical debt. Checkout: <repo path>, base <base>, head <sha>. Read
+   `Review <PR url> for technical debt. Checkout: <repo path>, base <base>, head <sha>. Requirements: <issue/spec link or relevant verbatim owner text>. Read
    ~/.agents/skills/negative-technical-debt/verdict-review.md and follow it end to end.`
-   Add the parent issue only if the PR says `Part of` / `Closes #N`.
+   Keep private requirements in the task only. Never copy them into public output or telemetry.
    Stay idle (no commits) until it reports.
 3. **Act on what it hands back (no confirm loop):**
    - Fix the handed-back `Fix now` items in the assigned builder thread (commits marked `Agent-Step: fix-N`), re-run deterministic

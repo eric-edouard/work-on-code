@@ -9,8 +9,8 @@ import { codexCounter } from "./codex-usage";
 
 const USAGE = 'usage: bun log.ts --pr <url> --verdict "debt reduced|debt added" [--event pr|workflow] [--size small|medium|big] [--risk normal|strict] [--model <m>] [--net "+a/-d"] [--issues "#1,#2"] [--seconds N]' +
   "\n       bun log.ts --event gate --repo OWNER/NAME --gate LABEL --code N --tree TREE" +
-  "\n       bun log.ts --event stage --stage sourcing|plan|build|review|fix|wait (--run UUID [--repo OWNER/NAME] | --pr URL) [--model MODEL] [options in measurement.md]" +
-  "\n       bun log.ts --event stage --end UUID" +
+  "\n       bun log.ts --event stage --stage sourcing|plan|plan-review|build|review|fix|wait (--run UUID [--repo OWNER/NAME] | --pr URL) [--model MODEL] [options in measurement.md]" +
+  "\n       bun log.ts --event stage --end UUID [--result passes|reshape --questions N]" +
   "\n       bun log.ts --event link --run UUID --pr URL --size small|medium|big --risk normal|strict";
 
 export function detectApp(env: Record<string, string | undefined> = process.env): string {
@@ -59,6 +59,7 @@ function valid(value: unknown, pattern: RegExp): value is string {
 
 const stageOptions = {
   shared: /^yes$/,
+  rubric: /^v2$/,
   builder: /^(reuse|compact|fresh)$/,
   reason: /^(initial|relevant|capacity|failure|scope|stale|unavailable|rediscovery)$/,
   compaction: /^(confirmed|failed|unsupported|unconfirmed)$/,
@@ -81,15 +82,21 @@ function writeEvent(entry: Record<string, unknown>) {
         !valid(size, /^(small|medium|big)$/) || !valid(risk, /^(normal|strict)$/)) throw new Error("invalid link fields");
     logRun(entry);
   } else if (event === "stage" && end !== undefined) {
-    if (!fields(entry, "end") || !valid(end, UUID)) throw new Error("invalid stage end");
-    logRun({ event, end, counter: codexCounter() });
+    const planResult = entry.result !== undefined || entry.questions !== undefined;
+    if (!fields(entry, "end", "result", "questions") || !valid(end, UUID) ||
+        (planResult && (!valid(entry.result, /^(passes|reshape)$/) || !valid(entry.questions, /^(0|[1-9][0-9]{0,2})$/)))) {
+      throw new Error("invalid stage end");
+    }
+    logRun({ ...entry, counter: planResult ? undefined : codexCounter() });
   } else if (event === "stage") {
     const target = run === undefined ? repo === undefined && valid(pr, PR) :
       pr === undefined && valid(run, UUID) && (repo === undefined || valid(repo, REPO));
     if (!fields(entry, "pr", "repo", "run", "stage", "model", ...Object.keys(stageOptions)) || !target ||
-        !valid(stage, /^(sourcing|plan|build|review|fix|wait)$/) ||
+        !valid(stage, /^(sourcing|plan|plan-review|build|review|fix|wait)$/) ||
         Object.entries(stageOptions).some(([key, pattern]) => entry[key] !== undefined && !valid(entry[key], pattern)) ||
-        (entry.shared && (!run || !["sourcing", "plan"].includes(stage))) ||
+        (stage === "plan-review" && (!run || !entry.rubric)) ||
+        (entry.rubric && !["plan-review", "review"].includes(stage)) ||
+        (entry.shared && (!run || !["sourcing", "plan", "plan-review"].includes(stage))) ||
         ((entry.builder || entry.reason) && (!entry.builder || !entry.reason || !["build", "fix"].includes(stage))) ||
         (entry.builder === "compact" && entry.compaction !== "confirmed") ||
         (model !== undefined && !valid(model, /^[a-z0-9][a-z0-9_.:-]*(\/[a-z0-9][a-z0-9_.:-]*)?$/i))) {
@@ -97,7 +104,7 @@ function writeEvent(entry: Record<string, unknown>) {
     }
     const span = randomUUID();
     logRun({ ...entry, repo: typeof repo === "string" ? repo.toLowerCase() : undefined,
-      span, counter: stage === "wait" ? undefined : codexCounter() });
+      span, counter: stage === "wait" || stage === "plan-review" ? undefined : codexCounter() });
     console.log(span);
   } else {
     if (!pr || !entry.verdict) throw new Error("missing --pr or --verdict");
