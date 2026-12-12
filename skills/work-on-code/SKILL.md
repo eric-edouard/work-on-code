@@ -38,7 +38,7 @@ read the size's file next to this one and follow it.
 
 ## Single-thread-first (every size)
 
-- Keep one warm coordinating thread on the user's model. For each delegated build or fix use the builder
+- Build sequential PRs and fixes in this warm thread on the user's model. For delegated builds use the builder
   decision and recovery brief in `sizes/big.md`. Independent reviews always start fresh.
 - **Scoped turns:** finish one clean milestone and hand back instead of chaining 30+ min mega-runs, unless the user
   asked for an end-to-end or AFK run (`ship` is one).
