@@ -25,19 +25,24 @@ private conversations or machine paths. Keep small plans brief.
 
 ## Native tasks
 
-Use the provider’s task tools when available, including outside plan mode. The dated plan owns scope and
-completion. For each top-level box under `## Milestones`, start with a stable, unique short label before
-` · ` (e.g. `- [ ] M1 Import · D01`). Keep details after that separator.
+Use native task tools when exposed, including outside plan mode. The dated plan owns scope and delivery.
+Start each top-level checkbox under `## Milestones` with a stable unique label before ` · `, e.g.
+`- [ ] M1 Import · D01`. Keep IDs on reorder. Only checked boxes are complete.
 
-- Coordinator: mirror all labels in order. Only checked boxes are complete. Mark actual work in progress
-  within provider limits. Workers track their own subtasks without replacing the coordinator list.
-- On start, resume, handoff, scope changes, reopening and before reporting, compare the native list with
-  the plan. Verify conflicting evidence, update the plan first, then repair the list with native tools.
-  Report unresolved drift. If the host lacks task tools, continue from the plan alone.
-- `python3 ~/.agents/skills/work-on-code/progress.py --plan PATH --tasks` prints the expected checklist.
-  When a fresh snapshot is available, use `--check` instead with a JSON array on stdin (text or step,
-  status pending/running/in_progress/completed). It checks order, labels and completion. Never invent
-  a snapshot or send a separate model turn to check it.
+- Coordinators mirror all milestone labels. Workers track subtasks on isolated lists. Preserve unrelated
+  tasks and ownership. Never replace a shared list with one worker’s steps.
+- On start, resume, handoff, provider switch, scope change, reopen and before reporting, check actual work
+  and blockers. Resolve conflicting evidence in the plan first. Reconcile the active step within tool limits.
+- For replacement tools (update_plan, TodoWrite), send the full list on change. With TaskList/TaskUpdate,
+  read first, reuse owned IDs, update dependencies and create only missing tasks. Preserve others’ entries.
+- Read back when available. Repair drift with native tools. If unresolved, report the gap and use plan counts.
+  Without task tools use the plan alone. Never fabricate readback or spend an extra turn checking.
+
+`python3 ~/.agents/skills/work-on-code/progress.py --plan PATH --tasks` prints the expected checklist.
+For an available fresh snapshot use `--check` instead. Pass only owned steps as a JSON array on stdin,
+each with step, text, subject or content and status pending/running/in_progress/completed.
+It checks exact labels, order and completion. Add `--unordered` for fixed-order ID-based tools.
+Exit 0 matches, 1 differs, 2 malformed, 3 unsupported. Check the active step separately.
 
 ## Update before acting
 

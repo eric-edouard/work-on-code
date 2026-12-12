@@ -43,6 +43,23 @@ class ProgressTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reconcile(plan)
 
+    def test_provider_cli(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "plan.md"
+            path.write_text("## Milestones\n- [x] M1 A · D01\n- [ ] M2 B\n", encoding="utf-8")
+            cli = [sys.executable, str(Path(__file__).with_name("progress.py")), "--plan", str(path), "--check"]
+            def code(rows, *flags):
+                return subprocess.run([*cli, *flags], input=json.dumps(rows),
+                                      text=True, capture_output=True).returncode
+            a = {"subject": "M1 A", "status": "completed", "id": "7"}
+            b = {"subject": "M2 B", "status": "in_progress", "id": "5"}
+            self.assertEqual(code([b, a]), 1)
+            self.assertEqual(code([b, a], "--unordered"), 0)
+            self.assertEqual(code([a, a], "--unordered"), 1)
+            self.assertEqual(code([a, {"content": "M2 B", "status": "pending"}]), 0)
+            self.assertEqual(code([a, {}]), 2)
+            self.assertEqual(code([dict(a, status="paused")]), 3)
+
     def test_no_false_completion(self):
         self.assertEqual(bar("~99%", 5), "🟩🟩🟩🟩⬜ ~99%")
         self.assertEqual(bar("1/1", 5), "🟩🟩🟩🟩🟩 1/1")
