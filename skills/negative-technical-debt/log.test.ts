@@ -137,3 +137,42 @@ function fixture() {
     [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+
+test("stage options are bounded and shared work cannot target a PR", () => {
+  using home = fixture();
+  const stage = ["--event", "stage", "--run", crypto.randomUUID(), "--stage"];
+  for (const args of [
+    ["build", "--builder", "reuse", "--reason", "raw text"],
+    ["fix", "--builder", "compact", "--reason", "capacity"],
+    ["plan", "--context", "101"], ["plan", "--attempt", "0"], ["review", "--escalated", "maybe"],
+    ["sourcing", "--prompt", "raw text"], ["build", "--shared", "yes"],
+  ]) expect(home.run([...stage, ...args]).exitCode).toBe(1);
+  expect(home.run(["--event", "stage", "--pr", "https://github.com/example/project/pull/1",
+    "--stage", "plan", "--shared", "yes"]).exitCode).toBe(1);
+  expect(existsSync(home.file)).toBe(false);
+  expect(home.run([...stage, "sourcing", "--shared", "yes"]).exitCode).toBe(0);
+  expect(home.run([...stage, "fix", "--builder", "compact", "--reason", "capacity",
+    "--compaction", "confirmed", "--context", "90", "--attempt", "2", "--escalated", "yes"]).exitCode).toBe(0);
+  expect(home.rows()[1]).toMatchObject({ builder: "compact", reason: "capacity", compaction: "confirmed",
+    context: "90", attempt: "2", escalated: "yes" });
+});
+
+test("only the newest provider sample contributes validated splits", () => {
+  using home = fixture();
+  const thread = crypto.randomUUID();
+  const dir = join(home.root, ".codex", "sessions", "2026", "01", "02");
+  mkdirSync(dir, { recursive: true });
+  const sample = (total: number, cached: number) => {
+    appendFileSync(join(dir, `rollout-test-${thread}.jsonl`), JSON.stringify({ type: "event_msg", payload: {
+      type: "token_count", info: { total_token_usage: { total_tokens: total, input_tokens: 8,
+        cached_input_tokens: cached, output_tokens: 2, reasoning_output_tokens: 1, extra: "private" } },
+    } }) + "\n");
+    expect(home.run(["--event", "stage", "--end", crypto.randomUUID()], thread).exitCode).toBe(0);
+    return home.rows().at(-1).counter;
+  };
+  expect(sample(10, 5)).toMatchObject({ tokens: 10, sample: 0, split: { cached: 5, uncached: 3, output: 2 } });
+  expect(sample(10, 9).split).toBeUndefined();
+  expect(sample(11, 5).split).toBeUndefined();
+  expect(sample(-1, 5)).toBeUndefined();
+  expect(readFileSync(home.file, "utf8")).not.toContain("private");
+});

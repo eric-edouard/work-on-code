@@ -14,7 +14,7 @@ GATE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}", re.I)
 TREE = re.compile(r"dirty|[a-f0-9]{40}|[a-f0-9]{64}")
 MODEL = re.compile(r"[a-z0-9][a-z0-9_.:-]*(?:/[a-z0-9][a-z0-9_.:-]*)?", re.I)
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
-STAGES = ("plan", "build", "review", "fix", "wait")
+STAGES = ("sourcing", "plan", "build", "review", "fix", "wait")
 CATEGORIES = ("bug", "invariant", "coverage", "debt")
 DISPOSITIONS = ("fix-now", "track", "fixed-by-reviewer")
 UNKNOWN = "unknown"
@@ -131,14 +131,49 @@ def model_of(value):
 
 
 def int_at_least_zero(value):
-    return type(value) is int and value >= 0
+    return type(value) is int and 0 <= value < 2**53
 
 
 def counter(row):
     value = row.get("counter")
     if isinstance(value, dict) and match(re.compile(r"[a-f0-9]{64}"), value.get("source")) and int_at_least_zero(value.get("tokens")):
-        return value["source"], value["tokens"]
-    return None
+        return value
+
+
+PARTS = ("cached", "uncached", "output")
+
+
+def token_delta(start, end):
+    for sample in (start, end):
+        if "sample" in sample and not int_at_least_zero(sample["sample"]):
+            return {}
+    if "sample" in start and "sample" in end and end["sample"] <= start["sample"]:
+        return {}
+    total = end["tokens"] - start["tokens"]
+    if total < 0:
+        return {}
+    result = {"tokens": total}
+    for sample in (start, end):
+        split = sample.get("split")
+        if not isinstance(split, dict) or not all(int_at_least_zero(split.get(k)) for k in PARTS):
+            return result
+        if sum(split[k] for k in PARTS) != sample["tokens"]:
+            return result
+    delta = {k: end["split"][k] - start["split"][k] for k in PARTS}
+    return {**result, **delta} if min(delta.values()) >= 0 else {}
+
+
+def assignment(row):
+    options = {
+        "builder": "reuse|compact|fresh",
+        "reason": "initial|relevant|capacity|failure|scope|stale|unavailable|rediscovery",
+        "compaction": "confirmed|failed|unsupported|unconfirmed",
+        "context": "100|[1-9]?[0-9]",
+        "attempt": "[1-9][0-9]{0,5}",
+        "escalated": "yes|no",
+    }
+    return " ".join(f"{key}={row[key]}" + ("%" if key == "context" else "")
+                    for key, pattern in options.items() if match(re.compile(pattern), row.get(key)))
 
 
 def measured_stages(rows, links):
@@ -158,16 +193,20 @@ def measured_stages(rows, links):
         pr = canonical_pr(row.get("pr")) or (links.get(run) if match(UUID, run) else None)
         end_at, end_row = ends.get(key, (None, {}))
         seconds = (end_at - at).total_seconds() if end_at and end_at >= at else None
-        tokens = None
+        tokens = {}
         stage = row["stage"]
         start_counter, end_counter = counter(row), counter(end_row)
         if stage != "wait" and seconds is not None and start_counter and end_counter:
-            source, start_tokens = start_counter
-            if source == end_counter[0] and start_tokens <= end_counter[1]:
-                tokens = end_counter[1] - start_tokens
+            source = start_counter["source"]
+            if source == end_counter["source"]:
+                tokens = token_delta(start_counter, end_counter)
                 by_source[source].append((at, end_at, key))
         repo = row.get("repo")
-        spans.append((key, pr, repo.lower() if match(REPO, repo) else "", at, stage, seconds, tokens, model_of(row.get("model"))))
+        shared = row.get("shared") == "yes" and stage in ("sourcing", "plan") and bool(match(UUID, run))
+        if shared:
+            pr = None
+        spans.append((key, pr, repo.lower() if match(REPO, repo) else "", at.date(), stage,
+                      seconds, tokens, model_of(row.get("model")), assignment(row), shared))
 
     overlapping = set()
     for intervals in by_source.values():
@@ -177,8 +216,8 @@ def measured_stages(rows, links):
                 overlapping.update((latest_key, key))
             if not latest_end or end_at > latest_end:
                 latest_end, latest_key = end_at, key
-    for key, pr, repo, at, stage, seconds, tokens, model in spans:
-        yield pr, repo, at.date(), stage, seconds, None if key in overlapping else tokens, model
+    for key, pr, repo, day, stage, seconds, tokens, model, details, shared in spans:
+        yield pr, repo, day, stage, (seconds, {} if key in overlapping else tokens, model, details), shared
 
 
 def merged_prs(since, owners, only):
@@ -200,6 +239,24 @@ def cost(values, unit):
         value = sum(known)
         total = str(value) if unit == "" else f"{value:.3f}".rstrip("0").rstrip(".") + unit
     return f"{total} ({len(known)}/{len(values)}{' partial' if 0 < len(known) < len(values) else ''})"
+
+
+def print_stages(stages, shared=False):
+    for stage in STAGES:
+        spans = stages.get(stage, [])
+        if not spans:
+            if not shared:
+                print(f"      {stage} missing (no start)")
+            continue
+        timing = cost([s[0] for s in spans], "s")
+        summary = [f"      {stage} {timing}"]
+        if stage != "wait":
+            for key in ("tokens", *PARTS):
+                summary.append(f"{key} {cost([s[1].get(key) for s in spans], '')}")
+        print(" | ".join(summary))
+        for _, _, model, details in spans:
+            if details or stage == "sourcing" or shared:
+                print(f"        {model} {details}".rstrip())
 
 
 def report(rows, merged, since, only="", skipped=0):
@@ -240,13 +297,17 @@ def report(rows, merged, since, only="", skipped=0):
                        "debt": verdict, "escapes": escaped, "loc": item["additions"] + item["deletions"]}
 
     stages = defaultdict(lambda: defaultdict(list))
+    shared = defaultdict(lambda: defaultdict(list))
     unlinked = 0
-    for pr, repo, day, stage, seconds, tokens, model in measured_stages(rows, links):
+    for pr, repo, day, stage, span, is_shared in measured_stages(rows, links):
         if pr and only in repo_of(pr):
             prs.setdefault(pr, {"day": day})
-            stages[pr][stage].append((seconds, tokens, model))
+            stages[pr][stage].append(span)
         elif pr is None and day >= since and only in repo:
-            unlinked += 1
+            if is_shared:
+                shared[repo or "(cross-repo)", day][stage].append(span)
+            else:
+                unlinked += 1
 
     groups = defaultdict(list)
     for pr, item in prs.items():
@@ -257,11 +318,14 @@ def report(rows, merged, since, only="", skipped=0):
 
     print(f"Daily workflow report since {since} UTC | unreadable rows {skipped} | unlinked stage starts {unlinked}")
     print("PRs use merge day when available. Timing and token coverage is measured spans / recorded starts.")
-    for repo, day in sorted({key[:2] for key in groups} | gates.keys()):
+    for repo, day in sorted({key[:2] for key in groups} | gates.keys() | shared.keys()):
         gate_counts = gates.get((repo, day), {})
         print(f"\n{repo}  {day}  gate failures {sum(gate_counts.values())} recorded")
         for (gate, code), count in sorted(gate_counts.items()):
             print(f"  {gate} (exit {code}) {count}")
+        if (repo, day) in shared:
+            print("  Shared work")
+            print_stages(shared[repo, day], shared=True)
         for _, _, risk in sorted(key for key in groups if key[:2] == (repo, day)):
             group = sorted(groups[repo, day, risk])
             breakdown = Counter()
@@ -273,7 +337,7 @@ def report(rows, merged, since, only="", skipped=0):
                 verdict = item.get("debt", "")
                 size = field(verdict, "Size") or item.get("size", UNKNOWN)
                 size = size if size in ("small", "medium", "big") else UNKNOWN
-                stage_models = {stage: sorted({m for _, _, m in spans if m != UNKNOWN}) for stage, spans in stages[pr].items()}
+                stage_models = {stage: sorted({m for _, _, m, _ in spans if m != UNKNOWN}) for stage, spans in stages[pr].items()}
                 builder = ", ".join(stage_models.get("build", [])) or model_of(item.get("model") or field(verdict, "Signed").split(" ", 1)[0])
                 reviewer = ", ".join(stage_models.get("review", [])) or model_of(field(verdict, "Reviewed-by").split(" ", 1)[0])
                 breakdown[size, builder, reviewer] += 1
@@ -299,14 +363,7 @@ def report(rows, merged, since, only="", skipped=0):
             for pr in group:
                 item = prs[pr]
                 print(f"    {pr}")
-                for stage in STAGES:
-                    spans = stages[pr].get(stage, [])
-                    if not spans:
-                        print(f"      {stage} missing (no start)")
-                        continue
-                    timing = cost([s[0] for s in spans], "s")
-                    tokens = "" if stage == "wait" else f" | tokens {cost([s[1] for s in spans], '')}"
-                    print(f"      {stage} {timing}{tokens}")
+                print_stages(stages[pr])
                 for evidence, (introducing, missed) in sorted(item.get("escapes", {}).items()):
                     print(f"      escaped bug {evidence} | introducing PR {introducing or UNKNOWN} | missed control {missed}")
 

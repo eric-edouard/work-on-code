@@ -55,7 +55,7 @@ told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check
    Add the parent issue only if the PR says `Part of` / `Closes #N`.
    Stay idle (no commits) until it reports.
 3. **Act on what it hands back (no confirm loop):**
-   - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic
+   - Fix the handed-back `Fix now` items in the assigned builder thread (commits marked `Agent-Step: fix-N`), re-run deterministic
      checks, push, and list them on the verdict's own `Fixes after review:` line (the one verdict line a builder edits;
      the merge door reads it only there). Attach finding IDs when resolved, e.g. `abcdef1 [F1,F2]`. No re-review: `Head:` stays the reviewed sha.
    - For each Fix-now finding, `Compound:` names the command that would have found it, or `none`.
@@ -87,7 +87,7 @@ tracker.
 
 ## Telemetry
 
-Record stage boundaries, wait time, gate failures and evidenced escaped bugs using [measurement.md](measurement.md).
+Record sourcing, builder assignments, stage boundaries, wait time, gate failures and evidenced escaped bugs using [measurement.md](measurement.md).
 All counters and timing stay in the owner-only (`0600`) JSONL at `~/.agents/work-on-code-runs.jsonl`.
 Run `python3 -I ~/.agents/skills/negative-technical-debt/review-rate.py [days] [owner,...] [repo-substring] [--local]`
 for daily costs, findings and coverage. `audit.py [days] [project]` still shows the older cross-app and Claude

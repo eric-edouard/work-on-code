@@ -4,6 +4,10 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+function count(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) >= 0;
+}
+
 export function codexCounter(env = process.env, home = homedir()) {
   const thread = env.CODEX_THREAD_ID;
   if (!thread || !/^[a-f0-9-]{36}$/i.test(thread)) return;
@@ -23,10 +27,15 @@ export function codexCounter(env = process.env, home = homedir()) {
         if (!line.includes('"token_count"')) continue;
         const { type, payload } = JSON.parse(line);
         if (type !== "event_msg" || payload?.type !== "token_count") continue;
-        const tokens = payload.info?.total_token_usage?.total_tokens;
-        if (Number.isSafeInteger(tokens) && tokens >= 0) {
-          return { source: createHash("sha256").update(thread).digest("hex"), tokens };
-        }
+        // Never substitute an older sample for an unavailable latest one.
+        const usage = payload.info?.total_token_usage;
+        const tokens = usage?.total_tokens;
+        if (!count(tokens)) return;
+        const { input_tokens: input, cached_input_tokens: cached, output_tokens: output } = usage;
+        const split = count(input) && count(cached) && cached <= input && count(output) && input + output === tokens
+          ? { cached, uncached: input - cached, output } : undefined;
+        const source = createHash("sha256").update(thread).digest("hex");
+        return { source, tokens, split, sample: first + buffer.lastIndexOf(line + "\n", bytes - 1) };
       }
     } finally {
       closeSync(fd);

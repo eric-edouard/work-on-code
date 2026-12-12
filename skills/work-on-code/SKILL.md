@@ -38,25 +38,34 @@ read the size's file next to this one and follow it.
 
 ## Single-thread-first (every size)
 
-- **Stay in your one warm thread** for read → plan → build → fix (faster, 2×–5× fewer tokens, zero handoff loss). Use
-  the session model you are already in.
+- Keep one warm coordinating thread on the user's model. For each delegated build or fix use the builder
+  decision and recovery brief in `sizes/big.md`. Independent reviews always start fresh.
 - **Scoped turns:** finish one clean milestone and hand back instead of chaining 30+ min mega-runs, unless the user
   asked for an end-to-end or AFK run (`ship` is one).
 - **Delegate only for 3 jobs**, using live subagents in your host app (visible in its UI, never opaque CLI scripts):
-  1. noisy bulk read-only scans or log triage, on a cheap fast subagent;
+  1. bounded read-only sourcing (below);
   2. true parallel independent fan-out (N unrelated files, modules, or repos);
   3. a fresh independent review (see `negative-technical-debt`).
 - **No swarms:** never a workflow, a second reviewer on the same plan or PR, or more than 4 concurrent builders unless
   the user asks.
 
+## Sourcing
+
+Before planning or log triage, search locally and check existing evidence. Only delegate when unfamiliar,
+noisy material would crowd out the work. Request one bounded read-only inventory of file:line references,
+callers, tests, invariants and gaps. Keep decisions here. Verify key references and reuse the inventory across
+PRs, refreshing only changed or missing evidence. Measure sourcing separately per the debt skill's `measurement.md`.
+
 ## Picking models
 
-Builders and independent reviewers (never the thread's own model: the user picks that):
-- A `load-balancer` skill is installed: use it, always.
+For delegated work, respect the user's picks.
+- If installed, use `load-balancer` for roles, eligibility, retries, escalation and attempt limits. For routine
+  sourcing restrict eligible targets to inexpensive options before ranking. Stay local if none qualify.
+  Carry evidence forward, retry only missing work and disclose any change of target. Never silently substitute.
 - Otherwise, best effort: list what this machine can run (the host's own subagents and model list, T3's
   `orchestrator_capabilities`, provider CLIs on `PATH`) and any quota or usage each exposes. Reviewers get the highest
-  tier of a **different provider** than the author when one is available, else the highest tier of the same; warm
-  builders get a strong model with quota to spare. Nothing found: the host's default.
+  tier of a **different provider** than the author when one is available, else the highest tier of the same. Builders get
+  a strong model with quota to spare, or the host's default. Use only known cheap targets for sourcing.
 
 ## Ship
 
