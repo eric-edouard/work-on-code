@@ -38,7 +38,7 @@ with ~ and use ? for unknowns. Count merged milestones separately from final ver
 Use the bundled formatter or write the same layout directly if unavailable. No host integration required.
 
 ```sh
-python3 ~/.agents/skills/work-on-code/progress.py --plan plan/YYYY-MM-DD-name.md --wave 'Wave 2' --done 'Storage merged' --next 'Review sync' <<'ROWS'
+python3 -I ~/.agents/skills/work-on-code/progress.py --plan plan/YYYY-MM-DD-name.md --wave 'Wave 2' --done 'Storage merged' --next 'Review sync' <<'ROWS'
 Sync|2/3|Testing
 Mobile|?|Waiting on sync
 ROWS

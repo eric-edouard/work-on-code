@@ -38,7 +38,7 @@ Start each top-level checkbox under `## Milestones` with a stable unique label b
 - Read back when available. Repair drift with native tools. If unresolved, report the gap and use plan counts.
   Without task tools use the plan alone. Never fabricate readback or spend an extra turn checking.
 
-`python3 ~/.agents/skills/work-on-code/progress.py --plan PATH --tasks` prints the expected checklist.
+`python3 -I ~/.agents/skills/work-on-code/progress.py --plan PATH --tasks` prints the expected checklist.
 Use the host’s current task list when it already combines providers. In T3, check this thread’s latest
 complete local `todo_list` in activity, never a proposed plan or a child’s list. Older runs are last-known
 state only. Compare owned labels and completion in order, or by identity when ordering is fixed.

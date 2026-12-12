@@ -15,10 +15,11 @@ def tasks_from_plan(path):
             if re.fullmatch(r" {0,3}" + fence[0] + "{%d,}" % len(fence) + r"\s*", line):
                 fence = None
         elif match := re.match(r" {0,3}(`{3,}|~{3,})", line):
-            fence = match[1]
+            if match[1][0] == "~" or "`" not in line[match.end():]:
+                fence = match[1]
         elif re.match(r"^#{1,2}\s", line):
             active = line.strip().lower() == "## milestones"
-        elif active and (match := re.match(r"^[-*+] \[([ xX])\]\s+(.+)", line)):
+        elif active and (match := re.match(r"^[-*+] \[([ xX])\]\s+(\S.*)", line)):
             tasks.append((match[2].split(" · ", 1)[0].strip(), match[1] != " "))
     if len({name for name, _ in tasks}) != len(tasks):
         raise ValueError("Expected distinct milestone labels under ## Milestones")
@@ -60,7 +61,7 @@ def render(args, rows):
         if len(parts) != 3 or not all(parts):
             raise ValueError("Expected work|count|status")
         work, count, status = parts
-        status = status.replace("|", r"\|")
+        status = re.sub(r"(\\*)\|", lambda m: m[1] + ("|" if len(m[1]) % 2 else r"\|"), status)
         table.append(f"| {work} | {bar(count, 5)} | {status} |")
     if table:
         lines.append("\n".join(["| Work | Progress | Status |", "|---|---|---|", *table]))

@@ -19,7 +19,7 @@ npx skills add eric-edouard/work-on-code -g
 
 Daily report: `python3 -I skills/negative-technical-debt/review-rate.py` (add `--local` for offline use).
 
-Tests: `bun test`, `python3 -B skills/work-on-code/progress.test.py` and `python3 -I skills/negative-technical-debt/review-rate.test.py`. `golden-rule` and `big-code-work` are rename stubs, removed after 19 Dec 2026.
+Tests: `bun test`, `python3 -I skills/work-on-code/progress.test.py` and `python3 -I skills/negative-technical-debt/review-rate.test.py`. `golden-rule` and `big-code-work` are rename stubs, removed after 19 Dec 2026.
 
 ## Review sources
 
