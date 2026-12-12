@@ -57,7 +57,7 @@ told to read `~/.agents/skills/negative-technical-debt/plan-review.md` and check
 3. **Act on what it hands back (no confirm loop):**
    - Fix the handed-back `Fix now` items in your warm thread (commits marked `Agent-Step: fix-N`), re-run deterministic
      checks, push, and list them on the verdict's own `Fixes after review:` line (the one verdict line a builder edits;
-     the merge door reads it only there). No re-review: `Head:` stays the reviewed sha.
+     the merge door reads it only there). Attach finding IDs when resolved, e.g. `abcdef1 [F1,F2]`. No re-review: `Head:` stays the reviewed sha.
    - For each Fix-now finding, `Compound:` names the command that would have found it, or `none`.
      Exact (every hit is a violation, no hits on the fixed tree): extend the repo's existing gate/config in this PR;
      a new gate file needs the owner. Never add a gate that still needs judgment.
@@ -87,8 +87,8 @@ tracker.
 
 ## Telemetry
 
-Runs append structured JSONL (`at`, `app`, `event`, `pr`, `size`, `risk`, `model`, `verdict`, `issues`, `net`,
-`seconds`) to `~/.agents/work-on-code-runs.jsonl` (`0600`), tagging the host app (`antigravity`, `claude-code`,
-`codex`, `t3`, `opencode`, `pi`, `shell`). Analyze with `python3 -I ~/.agents/skills/negative-technical-debt/audit.py [days] [project]`.
-How much reviews still catch, per day and risk, from merged PRs' verdicts on GitHub (older verdicts say `Track:`, read
-as `Risk:`): `python3 -I ~/.agents/skills/negative-technical-debt/review-rate.py [days=14] [owner,...] [repo-substring]`.
+Record stage boundaries, wait time, gate failures and evidenced escaped bugs using [measurement.md](measurement.md).
+All counters and timing stay in the owner-only (`0600`) JSONL at `~/.agents/work-on-code-runs.jsonl`.
+Run `python3 -I ~/.agents/skills/negative-technical-debt/review-rate.py [days] [owner,...] [repo-substring] [--local]`
+for daily costs, findings and coverage. `audit.py [days] [project]` still shows the older cross-app and Claude
+transcript aggregates.

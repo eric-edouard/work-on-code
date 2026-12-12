@@ -2,10 +2,11 @@
 # Where the past days' coding time, tokens, and debt verdicts went across every app
 # (from Claude transcripts and ~/.agents/work-on-code-runs.jsonl).
 #   python3 -I audit.py [days=8] [project-substring]
-import glob, json, os, re, sys, time, statistics as st
+import glob, json, os, re, runpy, sys, time, statistics as st
 from collections import Counter, defaultdict
 from datetime import datetime
 from multiprocessing import Pool
+from pathlib import Path
 
 DAYS = float(sys.argv[1]) if len(sys.argv) > 1 else 8
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -65,15 +66,10 @@ if __name__ == "__main__":
     for c, ds in sorted(C.items(), key=lambda a: -sum(a[1]))[:12]:
         print(f"  {sum(ds) / 3600:6.1f}h  n={len(ds):5d}  median {st.median(ds):4.0f}s  {c}")
 
-    log = os.path.expanduser("~/.agents/work-on-code-runs.jsonl")
-    runs = []
-    for l in open(log) if os.path.exists(log) else []:
-        try:
-            r = json.loads(l)
-            if ts(r["at"]) >= CUT and ONLY in str(r.get("pr") or r.get("cwd") or ""):
-                runs.append(r)
-        except Exception:
-            pass
+    read_runs = runpy.run_path(str(Path(__file__).with_name("review-rate.py")))["read_runs"]
+    rows, _ = read_runs()
+    runs = [row for at, row in rows if at.timestamp() >= CUT and
+            ONLY in str(row.get("repo") or row.get("pr") or row.get("cwd") or "")]
     if not runs:
         sys.exit(0)
 
