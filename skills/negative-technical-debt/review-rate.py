@@ -18,10 +18,9 @@ def field(body, name):
     m = re.search(rf"^{name}:(.*)$", body, re.M)
     return m.group(1) if m else ""
 
-def row(pr):
-    body = pr["body"].split("## Debt verdict", 1)[1]
+def row(pr, body):
     fixes = len(re.findall(r"\b[0-9a-f]{7,40}\b", field(body, "Fixes after review")))
-    issues = len(re.findall(r"#\d+|\b[A-Z]+-\d+\b", field(body, "Tracked issues")))
+    issues = len(re.findall(r"(?:#|/issues/)\d+|\b[A-Z]+-\d+\b", field(body, "Tracked issues")))
     risk = field(body, "Risk") or field(body, "Track")  # Track: was the old name
     track = next((t for t in ("strict", "normal") if t in risk.replace("default", "normal")), "other")
     return pr["mergedAt"][:10], track, pr["additions"] + pr["deletions"], fixes, issues
@@ -40,8 +39,9 @@ if __name__ == "__main__":
     for repo in (r for r in repos if ONLY in r):
         for pr in gh("pr", "list", "-R", repo, "--state", "merged", "--limit", "1000", "--search", f"merged:>={SINCE}",
                      "--json", "body,mergedAt,additions,deletions"):
-            if "## Debt verdict" in pr["body"]:
-                rows[repo].append(row(pr))
+            parts = re.split(r"(?m)^## Debt verdict\b", pr["body"], maxsplit=1)
+            if len(parts) > 1:
+                rows[repo].append(row(pr, parts[1]))
     for repo, rs in sorted(rows.items()):
         print(f"\n{repo}   total: {summary(rs)}")
         for day in sorted({r[0] for r in rs}):

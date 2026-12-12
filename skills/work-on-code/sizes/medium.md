@@ -1,6 +1,6 @@
 # Medium: one production PR
 
-One warm thread: read → plan → build → PR → independent review → fix → verdict → merge.
+One warm thread: read → plan → build → PR → independent review & verdict → fix → merge.
 **Negative technical debt here:** the debt plan before code, one fresh reviewer, the debt verdict before merge
 (`~/.agents/skills/negative-technical-debt/SKILL.md`).
 
@@ -20,11 +20,11 @@ One warm thread: read → plan → build → PR → independent review → fix �
 
 ## Steps
 
-1. **Plan:** write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk, non-trivial
-   features: a fresh plan reviewer first (`negative-technical-debt`, "Plan review").
+1. **Plan:** write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk (always) or
+   non-trivial normal-risk features: a fresh plan reviewer first (`negative-technical-debt`, "Plan review").
 2. **Build** in this thread; sign commits with the trailers. Tests per risk (`../SKILL.md`).
-3. **Review:** push, open the PR, spawn the one fresh reviewer, stay idle until it reports
-   (`negative-technical-debt`, "Review").
+3. **Review:** push and open the PR. When `big.md` owns review and merge, stop here and return the PR url and head
+   sha; otherwise spawn the one fresh reviewer and stay idle until it reports (`negative-technical-debt`, "Review").
 4. **Fix** handed-back items here, list them on `Fixes after review:`, apply `Compound:`.
 5. **Log and merge:** log the run; merge through the repo's merge door, else `gh pr merge --match-head-commit <sha>`.
-   A caller owns the merge (`big.md`, a review-gated workflow): stop at the verdict and return the PR url and head sha.
+   When a review-gated workflow owns the merge, stop at the verdict and return the PR url and head sha.

@@ -65,8 +65,8 @@ When the user says "ship" (anywhere in the message), take the current work all t
 2. **Preflight:** never on the default branch (branch first). Commit any uncommitted work, run the repo's check, fix
    what this branch broke.
 3. **Run the size's flow to the end** without asking: small commits and pushes as the repo allows; medium opens the
-   PR (description from the actual diff), runs the review, fixes, posts the verdict and merges through the repo's
-   merge door; big asks its two questions first (batching, then models; `sizes/big.md`), then runs unattended.
+   PR (description from the actual diff), runs the review (which posts the verdict), fixes, logs and merges through
+   the repo's merge door; big asks its two questions first (batching, then models; `sizes/big.md`), then runs unattended.
 4. **Bring the root checkout along** when it sits on the default branch: `git -C <root> fetch && git -C <root> merge
    --ff-only origin/<default>`; report if it can't fast-forward, never force.
 5. **Report:** size and risk, the verdict, net lines, the PR link and merge status, the tracked debt items.
