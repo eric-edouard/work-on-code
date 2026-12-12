@@ -59,7 +59,7 @@ PRs, refreshing only changed or missing evidence. Measure sourcing separately pe
 ## Picking models
 
 For delegated work, respect the user's picks.
-- If installed, use `load-balancer` for roles, eligibility, retries, escalation and attempt limits. For routine
+- If installed, use `model-router` for roles, eligibility, retries, escalation and attempt limits. For routine
   sourcing restrict eligible targets to inexpensive options before ranking. Stay local if none qualify.
   Carry evidence forward, retry only missing work and disclose any change of target. Never silently substitute.
 - Otherwise, best effort: list what this machine can run (the host's own subagents and model list, T3's
