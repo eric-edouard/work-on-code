@@ -1,4 +1,4 @@
-# One permanent plan per effort
+# One plan per effort
 
 Create `plan/` at the repository root. Use `plan/YYYY-MM-DD-short-name.md` with the local creation date
 and a descriptive kebab-case name. Keep the path stable. Resume only the identified effort. Create exclusively,

@@ -13,7 +13,7 @@ Every production change leaves less technical debt than before. Which size and r
 
 ## Debt plan & signing
 
-End each production plan with `## Debt plan`. Copy it into the PR description and link the retained plan when safe:
+End each production plan with `## Debt plan`. Copy it into the PR description and link the plan when safe:
 
 ```
 ## Debt plan
