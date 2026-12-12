@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
-// Cross-app telemetry logger for golden-rule.
+// Cross-app telemetry logger for negative-technical-debt.
 // Writes one owner-only (0600) JSONL line to ~/.agents/work-on-code-runs.jsonl with auto-detected host app.
 import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const USAGE = 'usage: bun log.ts --pr <url> --verdict "debt reduced|debt added" [--event pr|workflow] [--track default|strict] [--model <m>] [--net "+a/-d"] [--issues "#1,#2"] [--seconds N]';
+const USAGE = 'usage: bun log.ts --pr <url> --verdict "debt reduced|debt added" [--event pr|workflow] [--size small|medium|big] [--risk normal|strict] [--model <m>] [--net "+a/-d"] [--issues "#1,#2"] [--seconds N]';
 
 export function detectApp(env: Record<string, string | undefined> = process.env): string {
   if (env.GOLDEN_RULE_APP) return env.GOLDEN_RULE_APP;

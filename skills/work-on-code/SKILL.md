@@ -1,0 +1,74 @@
+---
+name: work-on-code
+description: >
+  How code gets built, under one rule: every change leaves less technical debt than before. Read before planning,
+  writing, fixing, reviewing, or merging production code, and whenever the user says "ship". Diagnoses the work's size
+  (small, medium, big) and risk (normal, strict), then routes to that size's flow; the debt plan, review and verdict
+  come from the negative-technical-debt skill.
+---
+
+# work-on-code
+
+**The rule: every change leaves less technical debt than before, features included.** Negative net lines is the target;
+deleting code is the best outcome. Deterministic checks (the repo's check script, tests, lints) are the hard gate; the
+`negative-technical-debt` skill (`~/.agents/skills/negative-technical-debt/SKILL.md`) gives the debt plan, the
+independent review and the verdict.
+
+## 1. Diagnose size and risk
+
+**Size: how much work is it?**
+
+| Size | When | Flow |
+|---|---|---|
+| **small** | not production code: POCs, throwaway spikes, prototypes, internal docs and comments, data commits, design-only changes, and paths the repo's own rules call non-production | `sizes/small.md` |
+| **medium** | production code that fits one PR (a one-line fix included) | `sizes/medium.md` |
+| **big** | work that outgrows one PR | `sizes/big.md` |
+
+Never small: public or client-facing pages, rendered UI or copy, `AGENTS.md` and skill files.
+
+**Risk: how dangerous is the area?**
+
+| Risk | When | Changes |
+|---|---|---|
+| **normal** | ordinary features, fixes, UI, refactors, tooling | 1-line debt plan; plan review only for non-trivial features and multi-PR plans; fast tests on core logic |
+| **strict** | money and payments, auth and trust boundaries, external sends, migrations and deletes, or the repo's `.work-on-code.json` `{"strict": ["glob/..."]}` paths (its `"design"` globs skip review) | full debt plan and plan review, always; full regression coverage on every strict path; the strongest reviewer |
+
+Strict risk is never small. Say both in one line before starting (`Size: medium · Risk: strict (migrations)`), then
+read the size's file next to this one and follow it.
+
+## Single-thread-first (every size)
+
+- **Stay in your one warm thread** for read → plan → build → fix (faster, 2×–5× fewer tokens, zero handoff loss). Use
+  the session model you are already in.
+- **Scoped turns:** finish one clean milestone and hand back instead of chaining 30+ min mega-runs, unless the user
+  asked for an end-to-end or AFK run (`ship` is one).
+- **Delegate only for 3 jobs**, using live subagents in your host app (visible in its UI, never opaque CLI scripts):
+  1. noisy bulk read-only scans or log triage, on a cheap fast subagent;
+  2. true parallel independent fan-out (N unrelated files, modules, or repos);
+  3. a fresh independent review (see `negative-technical-debt`).
+- **No swarms:** never a workflow, a second reviewer on the same plan or PR, or more than 4 concurrent builders unless
+  the user asks.
+
+## Picking models
+
+Builders and independent reviewers (never the thread's own model: the user picks that):
+- A `load-balancer` skill is installed: use it, always.
+- Otherwise, best effort: list what this machine can run (the host's own subagents and model list, T3's
+  `orchestrator_capabilities`, provider CLIs on `PATH`) and any quota or usage each exposes. Reviewers get the highest
+  tier of a **different provider** than the author when one is available, else the highest tier of the same; warm
+  builders get a strong model with quota to spare. Nothing found: the host's default.
+
+## Ship
+
+When the user says "ship" (anywhere in the message), take the current work all the way to merged, unprompted:
+1. **Diagnose** size and risk from the branch diff and the conversation; say it in one line.
+2. **Preflight:** never on the default branch (branch first). Commit any uncommitted work, run the repo's check, fix
+   what this branch broke.
+3. **Run the size's flow to the end** without asking: small commits and pushes as the repo allows; medium opens the
+   PR (description from the actual diff), runs the review (which posts the verdict), fixes, logs and merges through
+   the repo's merge door; big asks its two questions first (batching, then models; `sizes/big.md`), then runs unattended.
+4. **Bring the root checkout along** when it sits on the default branch: `git -C <root> fetch && git -C <root> merge
+   --ff-only origin/<default>`; report if it can't fast-forward, never force.
+5. **Report:** size and risk, the verdict, net lines, the PR link and merge status, the tracked debt items.
+
+Stop only when something is genuinely broken or the verdict says `debt added` with untracked debt.
