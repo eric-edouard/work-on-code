@@ -18,7 +18,7 @@ Under `ship`, these are the only questions; everything after runs unattended.
 
 ## The orchestrator (this thread)
 
-- Holds the tracker: `PLAN.md` at its branch root, one checkbox per PR, each with `Blocked by:` (items or `none`),
+- Holds the tracker: [one permanent plan](../plan.md), one checkbox per PR, each with `Blocked by:` (items or `none`),
   ending with `## Debt plan`, batched as the user chose, each PR listing the files, areas and tests it owns (written
   before any PR's plan, with disjoint files for concurrent builds). No GitHub planning issues, no workflow swarms.
 - Handles user communication and builds the next dependent PR here as soon as it is unblocked.
@@ -28,7 +28,7 @@ Under `ship`, these are the only questions; everything after runs unattended.
 
 ## Plan review
 
-Before any build, follow negative-technical-debt’s “Plan review” once for the whole `PLAN.md` on the shared run.
+Before any build, follow negative-technical-debt’s “Plan review” once for the whole shared plan on the shared run.
 Skip if the brief already includes a reviewed plan. Do not repeat it per PR.
 
 ## Delegated builds
@@ -54,7 +54,7 @@ scope, previous failures and remaining capacity when visible. Never probe a mode
   builder these recovery instructions up front, updating the brief before handoff:
   "Keep the objective, acceptance checks, constraints, decisions, relevant files, checkout and branch, PR and
   head, open findings, tests and next action. Drop raw logs, duplicate reads and discarded approaches.
-  After compaction or replacement, reread the tracker. If PLAN.md is gone, use the PR plan and current brief.
+  After compaction or replacement, reread the tracker. Use the exact path from the brief and follow the plan recovery rules.
   Verify checkout, branch, head, diff, findings and test status against live state before acting. Resolve drift
   with the orchestrator."
 
@@ -73,5 +73,4 @@ scope, previous failures and remaining capacity when visible. Never probe a mode
 
 ## Done
 
-Every box ticked and merged: wrap up (leftovers, cleanup), then delete `PLAN.md` (under a review-gated caller, only
-once human approval merged the PRs).
+Include the completed plan in the final PR per [plan.md](../plan.md). Once all PRs are merged, wrap up leftovers and cleanup.

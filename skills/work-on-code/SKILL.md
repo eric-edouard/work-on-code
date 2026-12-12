@@ -36,6 +36,11 @@ Never small: public or client-facing pages, rendered UI or copy, `AGENTS.md` and
 Strict risk is never small. Say both in one line before starting (`Size: medium · Risk: strict (migrations)`), then
 read the size's file next to this one and follow it.
 
+## Plans
+
+Follow [the permanent plan convention](plan.md) for medium and big work and whenever small work has a plan.
+Read it before planning. Keep the same plan when size changes.
+
 ## Single-thread-first (every size)
 
 - Build sequential PRs and fixes in this warm thread on the user's model. For delegated builds use the builder

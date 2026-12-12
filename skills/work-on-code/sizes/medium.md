@@ -24,7 +24,7 @@ Default to the user's one warm thread for planning, building and fixes. Delegate
 Record actual sourcing, plan, build, wait, review and fix boundaries per the debt skill's `measurement.md`. Link the run
 to the PR when it opens. For a bug-fix PR, use the same guide to record evidence of a bug that escaped.
 
-1. **Plan:** start the plan span and write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk (always) or
+1. **Plan:** start the plan span, open or create the [shared plan](../plan.md) and write the `## Debt plan` (normal risk: 1 line each; strict: full inventory). Strict risk (always) or
    non-trivial normal-risk features: a fresh plan reviewer first (`negative-technical-debt`, "Plan review").
 2. **Build** in this thread in its own span; sign commits with the trailers. Tests per risk (`../SKILL.md`).
 3. **Review:** push and open the PR. When `big.md` owns review and merge, stop here and return the PR url and head
