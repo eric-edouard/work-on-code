@@ -1,12 +1,10 @@
-import io
-import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from progress import bar, milestones, reconcile
+from progress import bar, milestones, tasks_from_plan
 
 
 class ProgressTest(unittest.TestCase):
@@ -22,43 +20,17 @@ class ProgressTest(unittest.TestCase):
             )
             self.assertEqual(milestones(plan), "1/2")
 
-    def test_reconcile(self):
+    def test_native_projection(self):
         with tempfile.TemporaryDirectory() as root:
             plan = Path(root) / "plan.md"
+            cli = [sys.executable, str(Path(__file__).with_name("progress.py")), "--plan", str(plan), "--tasks"]
             plan.write_text("## Milestones\n- [x] M1 A · D01\n- [ ] M2 B · D01\n", encoding="utf-8")
-            self.assertEqual(reconcile(plan), "- [x] M1 A\n- [ ] M2 B")
-            a = {"step": "M1 A", "status": "completed"}
-            b = {"text": "M2 B", "status": "running"}
-            def check(items):
-                return reconcile(plan, io.StringIO(json.dumps(items)))
-            self.assertEqual(check([a, b]), "Milestones match")
-            for stale in ([b, a], [a], [], [a, a], [a, dict(b, status="completed")],
-                          [a, dict(b, status="unexpected")], [a, dict(b, text="Renamed")]):
-                with self.assertRaises(ValueError):
-                    check(stale)
+            self.assertEqual(subprocess.check_output(cli, text=True), "- [x] M1 A\n- [ ] M2 B\n")
             plan.write_text("## Milestones\n- [ ] M1 A\n- [ ] M2 B\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                check([a, b])
+            self.assertEqual(tasks_from_plan(plan), [("M1 A", False), ("M2 B", False)])
             plan.write_text("## Milestones\n- [ ] A · D01\n- [ ] A · D02\n", encoding="utf-8")
             with self.assertRaises(ValueError):
-                reconcile(plan)
-
-    def test_provider_cli(self):
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "plan.md"
-            path.write_text("## Milestones\n- [x] M1 A · D01\n- [ ] M2 B\n", encoding="utf-8")
-            cli = [sys.executable, str(Path(__file__).with_name("progress.py")), "--plan", str(path), "--check"]
-            def code(rows, *flags):
-                return subprocess.run([*cli, *flags], input=json.dumps(rows),
-                                      text=True, capture_output=True).returncode
-            a = {"subject": "M1 A", "status": "completed", "id": "7"}
-            b = {"subject": "M2 B", "status": "in_progress", "id": "5"}
-            self.assertEqual(code([b, a]), 1)
-            self.assertEqual(code([b, a], "--unordered"), 0)
-            self.assertEqual(code([a, a], "--unordered"), 1)
-            self.assertEqual(code([a, {"content": "M2 B", "status": "pending"}]), 0)
-            self.assertEqual(code([a, {}]), 2)
-            self.assertEqual(code([dict(a, status="paused")]), 3)
+                tasks_from_plan(plan)
 
     def test_no_false_completion(self):
         self.assertEqual(bar("~99%", 5), "🟩🟩🟩🟩⬜ ~99%")

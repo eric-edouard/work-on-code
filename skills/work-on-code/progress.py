@@ -1,6 +1,5 @@
 """Render one Markdown checkpoint from coordinator-supplied facts. No saved state."""
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -21,47 +20,14 @@ def tasks_from_plan(path):
             active = line.strip().lower() == "## milestones"
         elif active and (match := re.match(r"^[-*+] \[([ xX])\]\s+(.+)", line)):
             tasks.append((match[2].split(" · ", 1)[0].strip(), match[1] != " "))
+    if len({name for name, _ in tasks}) != len(tasks):
+        raise ValueError("Expected distinct milestone labels under ## Milestones")
     return tasks
 
 
 def milestones(path):
-    tasks = [done for _, done in tasks_from_plan(path)]
-    return f"{sum(tasks)}/{len(tasks)}" if tasks else "?"
-
-
-class Drift(ValueError):
-    pass
-
-
-class Unsupported(ValueError):
-    pass
-
-
-def reconcile(path, snapshot=None, unordered=False):
     tasks = tasks_from_plan(path)
-    if not tasks or len({name for name, _ in tasks}) != len(tasks):
-        raise ValueError("Expected distinct milestone labels under ## Milestones")
-    if snapshot is None:
-        return "\n".join(f"- [{'x' if done else ' '}] {name}" for name, done in tasks)
-    steps = json.load(snapshot)
-    if not isinstance(steps, list):
-        raise ValueError("Expected a JSON list of native steps")
-    actual = []
-    for item in steps:
-        if not isinstance(item, dict) or not isinstance(item.get("status"), str):
-            raise ValueError("Expected a task with a status")
-        names = [item[key] for key in ("step", "text", "subject", "content") if key in item]
-        if not names or item["status"] not in ("pending", "running", "in_progress", "completed"):
-            raise Unsupported("Unsupported task format or status")
-        if len(names) != 1 or not isinstance(names[0], str) or not names[0].strip():
-            raise ValueError("Expected one nonempty task label")
-        actual.append((names[0], item["status"] == "completed"))
-    if unordered:
-        actual.sort()
-        tasks.sort()
-    if actual != tasks:
-        raise Drift("Native tasks differ. Reconcile against --tasks.")
-    return "Milestones match"
+    return f"{sum(done for _, done in tasks)}/{len(tasks)}" if tasks else "?"
 
 
 def bar(value, width):
@@ -110,25 +76,20 @@ if __name__ == "__main__":
     parser.add_argument("--wave")
     parser.add_argument("--done")
     parser.add_argument("--next")
-    parser.add_argument("--unordered", action="store_true", help="Compare owned labels without order")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--tasks", action="store_true", help="Show the native task projection")
-    mode.add_argument("--check", action="store_true", help="Check native steps from stdin")
+    parser.add_argument("--tasks", action="store_true", help="Show the expected native checklist")
+    args = parser.parse_args()
     try:
-        args = parser.parse_args()
-        if args.unordered and not args.check:
-            parser.error("--unordered requires --check")
-        if args.tasks or args.check:
+        if args.tasks:
             if not args.plan:
-                parser.error("--tasks and --check require --plan")
-            print(reconcile(args.plan, sys.stdin if args.check else None, args.unordered))
+                parser.error("--tasks requires --plan")
+            tasks = tasks_from_plan(args.plan)
+            if not tasks:
+                parser.error("No milestones found")
+            for name, done in tasks:
+                print(f"- [{'x' if done else ' '}] {name}")
         elif args.next:
             print(render(args, [] if sys.stdin.isatty() else sys.stdin))
         else:
             parser.error("A checkpoint needs --next")
-    except Drift as error:
-        parser.exit(1, str(error) + "\n")
-    except Unsupported as error:
-        parser.exit(3, str(error) + "\n")
     except (OSError, ValueError) as error:
         parser.error(str(error))
