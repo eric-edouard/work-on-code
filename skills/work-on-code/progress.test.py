@@ -1,0 +1,67 @@
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("progress.py")
+PROGRESS = runpy.run_path(str(SCRIPT))
+bar, milestones, tasks_from_plan = PROGRESS["bar"], PROGRESS["milestones"], PROGRESS["tasks_from_plan"]
+
+
+class ProgressTest(unittest.TestCase):
+    def test_milestones(self):
+        with tempfile.TemporaryDirectory() as root:
+            plan = Path(root) / "plan.md"
+            plan.write_text("# Goal\n- [x] unrelated\n", encoding="utf-8")
+            self.assertEqual(milestones(plan), "?")
+            plan.write_text(
+                "```md``` inline\n## Milestones\n- [X] D01\n  - [ ] nested\n- [ ]   \n* [ ] D02\n"
+                "```md\n- [x] example\n```\n## Outcome\n- [x] ignored\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(milestones(plan), "1/2")
+
+    def test_native_projection(self):
+        with tempfile.TemporaryDirectory() as root:
+            plan = Path(root) / "plan.md"
+            cli = [sys.executable, "-I", str(SCRIPT), "--plan", str(plan), "--tasks"]
+            plan.write_text("## Milestones\n- [x] M1 A · D01\n- [ ] M2 B · D01\n", encoding="utf-8")
+            self.assertEqual(subprocess.check_output(cli, text=True), "- [x] M1 A\n- [ ] M2 B\n")
+            plan.write_text("## Milestones\n- [ ] M1 A\n- [ ] M2 B\n", encoding="utf-8")
+            self.assertEqual(tasks_from_plan(plan), [("M1 A", False), ("M2 B", False)])
+            plan.write_text("## Milestones\n- [ ] A · D01\n- [ ] A · D02\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                tasks_from_plan(plan)
+
+    def test_no_false_completion(self):
+        self.assertEqual(bar("~99%", 5), "🟩🟩🟩🟩⬜ ~99%")
+        self.assertEqual(bar("1/1", 5), "🟩🟩🟩🟩🟩 1/1")
+        for invalid in ("~100%", "75%", "2/1", "0/0", "-1/2"):
+            with self.assertRaises(ValueError):
+                bar(invalid, 5)
+
+    def test_checkpoint(self):
+        cli = [sys.executable, "-I", str(SCRIPT), "--next", "Merge"]
+        agent = "[Builder](t3-thread://v2/example/task%3A1)"
+        pr = "[#2](https://example.org/2)"
+        result = subprocess.run(
+            [*cli, "--overall", "3/5", "--wave", "Wave 2", "--done", "Storage"],
+            input=f"{agent}|1/2|Review {pr}\nMobile|?|Waiting on A | B \\| C\n",
+            text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(result.stdout,
+            "**🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜ 3/5** overall · Wave 2\n\n✅ Storage\n\n"
+            "| Work | Progress | Status |\n|---|---|---|\n"
+            f"| {agent} | 🟩🟩⬜⬜⬜ 1/2 | Review {pr} |\n"
+            "| Mobile | Unknown | Waiting on A \\| B \\| C |\n\n**Next** Merge\n")
+        solo = subprocess.run(cli, input="", text=True, capture_output=True, check=True)
+        self.assertNotIn("|", solo.stdout)
+        bad = subprocess.run(cli, input="invalid", text=True, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertEqual(bad.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,6 +10,7 @@ Agent skills for building code under one rule: **every change leaves less techni
   `review-rate.py`). Other workflows load it on its own.
 - Optional [goal verification](skills/work-on-code/SKILL.md#goal-verification) uses a separately installed `intent-verifier` to check the delivered outcome across PRs.
 - [Permanent plans](skills/work-on-code/plan.md) keep decisions, milestones and outcomes together in version control.
+- [Big projects](skills/work-on-code/sizes/big.md#chat-checkpoints) get compact chat checkpoints. The optional Markdown formatter uses Python 3.8+ and no provider APIs.
 - Deterministic checks (the repo's check script, tests, CI) are the hard gate; no confirm loops.
 
 ```bash
@@ -18,7 +19,7 @@ npx skills add eric-edouard/work-on-code -g
 
 Daily report: `python3 -I skills/negative-technical-debt/review-rate.py` (add `--local` for offline use).
 
-Tests: `bun test` and `python3 -I skills/negative-technical-debt/review-rate.test.py`. `golden-rule` and `big-code-work` are rename stubs, removed after 19 Dec 2026.
+Tests: `bun test`, `python3 -I skills/work-on-code/progress.test.py` and `python3 -I skills/negative-technical-debt/review-rate.test.py`. `golden-rule` and `big-code-work` are rename stubs, removed after 19 Dec 2026.
 
 ## Review sources
 

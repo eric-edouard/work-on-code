@@ -39,7 +39,7 @@ read the size's file next to this one and follow it.
 ## Plans
 
 Follow [the plan convention](plan.md) for medium and big work and whenever small work has a plan.
-Read it before planning. Keep the same plan when size changes.
+Read it before planning. Keep the same plan when size changes. Mirror it with native tasks per that guide.
 
 ## Single-thread-first (every size)
 

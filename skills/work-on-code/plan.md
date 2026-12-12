@@ -23,6 +23,26 @@ private conversations or machine paths. Keep small plans brief.
 - Outcome: delivered scope, checks, limits and follow-ups.
 - End production plans with the debt skill's `## Debt plan`.
 
+## Native tasks
+
+Use native task tools when exposed, including outside plan mode. The dated plan owns scope and delivery.
+Start each top-level checkbox under `## Milestones` with a stable unique label before ` · `, e.g.
+`- [ ] M1 Import · D01`. Keep IDs on reorder. Only checked boxes are complete.
+
+- Coordinators mirror all milestone labels. Workers track subtasks on isolated lists. Preserve unrelated
+  tasks and ownership. Never replace a shared list with one worker’s steps.
+- On start, resume, handoff, provider switch, scope change, reopen and before reporting, check actual work
+  and blockers. Resolve conflicting evidence in the plan first. Reconcile the active step within tool limits.
+- For replacement tools (update_plan, TodoWrite), send the full list on change. With TaskList/TaskUpdate,
+  read first, reuse owned IDs, update dependencies and create only missing tasks. Preserve others’ entries.
+- Read back when available. Repair drift with native tools. If unresolved, report the gap and use plan counts.
+  Without task tools use the plan alone. Never fabricate readback or spend an extra turn checking.
+
+`python3 -I ~/.agents/skills/work-on-code/progress.py --plan PATH --tasks` prints the expected checklist.
+Use the host’s current task list when it already combines providers. In T3, check this thread’s latest
+complete local `todo_list` in activity, never a proposed plan or a child’s list. Older runs are last-known
+state only. Compare owned labels and completion in order, or by identity when ordering is fixed.
+
 ## Update before acting
 
 Capture consequential decisions immediately during planning and execution, including corrections, rejected
