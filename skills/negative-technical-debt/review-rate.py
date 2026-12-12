@@ -22,7 +22,8 @@ def row(pr):
     body = pr["body"].split("## Debt verdict", 1)[1]
     fixes = len(re.findall(r"\b[0-9a-f]{7,40}\b", field(body, "Fixes after review")))
     issues = len(re.findall(r"#\d+|\b[A-Z]+-\d+\b", field(body, "Tracked issues")))
-    track = next((t for t in ("strict", "default") if t in field(body, "Track")), "other")
+    risk = field(body, "Risk") or field(body, "Track")  # Track: was the old name
+    track = next((t for t in ("strict", "normal") if t in risk.replace("default", "normal")), "other")
     return pr["mergedAt"][:10], track, pr["additions"] + pr["deletions"], fixes, issues
 
 def summary(rows):

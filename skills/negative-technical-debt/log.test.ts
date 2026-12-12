@@ -17,10 +17,10 @@ test("detectApp identifies host apps without false positives", () => {
 });
 
 test("log.ts appends owner-only 0600 JSONL record with detected app and parsed fields", () => {
-  const home = mkdtempSync(join(tmpdir(), "golden-rule-log-"));
+  const home = mkdtempSync(join(tmpdir(), "ntd-log-"));
   const proc = Bun.spawnSync(
     ["bun", join(import.meta.dir, "log.ts"), "--event", "pr", "--pr", "https://github.com/o/r/pull/1",
-     "--track", "default", "--verdict", "debt reduced", "--model", "antigravity/gemini-4-neon",
+     "--size", "medium", "--risk", "normal", "--verdict", "debt reduced", "--model", "antigravity/gemini-4-neon",
      "--net", "+10/-40", "--issues", "#12, #13", "--seconds", "45"],
     { env: { ...process.env, HOME: home, GOLDEN_RULE_APP: "antigravity" } },
   );
@@ -32,7 +32,8 @@ test("log.ts appends owner-only 0600 JSONL record with detected app and parsed f
     app: "antigravity",
     event: "pr",
     pr: "https://github.com/o/r/pull/1",
-    track: "default",
+    size: "medium",
+    risk: "normal",
     verdict: "debt reduced",
     model: "antigravity/gemini-4-neon",
     net: "+10/-40",
@@ -42,7 +43,7 @@ test("log.ts appends owner-only 0600 JSONL record with detected app and parsed f
 });
 
 test("log.ts refuses --help, empty args, shifted flags, and invalid --seconds without writing", () => {
-  const home = mkdtempSync(join(tmpdir(), "golden-rule-log-err-"));
+  const home = mkdtempSync(join(tmpdir(), "ntd-log-err-"));
   const run = (args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "log.ts"), ...args], { env: { ...process.env, HOME: home } });
   expect(run(["--help"]).exitCode).toBe(0);
   expect(run([]).exitCode).not.toBe(0);

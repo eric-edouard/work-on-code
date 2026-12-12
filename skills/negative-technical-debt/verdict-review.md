@@ -4,7 +4,7 @@ You are an **independent reviewer** with no prior context of the implementation.
 
 ## Method
 
-1. Read the repo's `AGENTS.md` (if present), `~/.agents/skills/golden-rule/architecture.md`, the PR's `## Debt plan`,
+1. Read the repo's `AGENTS.md` (if present), `~/.agents/skills/negative-technical-debt/architecture.md`, the PR's `## Debt plan`,
    the full diff (`git diff <base>...HEAD`, skipping generated lockfiles/codegen/snapshots), and `git rev-parse HEAD`
    for `Head:`.
 2. Read the surrounding files and callers you need to verify each claim — never guess from the diff alone.
@@ -27,7 +27,8 @@ List `## Fix now` and `## Track as debt issue` (or `none`), then end with these 
 orchestrator may not shorten this format, and a review without these fields is no verdict):
 
 ```
-Track: <from the Debt plan>
+Size: <from the Debt plan>
+Risk: <from the Debt plan>
 Signed: <from the Debt plan>
 Reviewed-by: <provider>/<model>
 Head: <sha you reviewed>
@@ -47,7 +48,7 @@ whenever net debt rose (whether or not follow-up issues are filed).
 
 ## Post it
 
-If you have `Track as debt issue` items, file each one as `~/.agents/skills/golden-rule/SKILL.md` **Filing debt**
+If you have `Track as debt issue` items, file each one as `~/.agents/skills/negative-technical-debt/SKILL.md` **Filing debt**
 says. Post the verdict as the PR's `## Debt verdict` section (`gh pr edit`, keeping the rest of the body). Only after
-posting the verdict, if you have `Fix now` items, read `~/.agents/skills/golden-rule/review-fix.md` and follow it;
+posting the verdict, if you have `Fix now` items, read `~/.agents/skills/negative-technical-debt/review-fix.md` and follow it;
 otherwise report your verdict and stop.

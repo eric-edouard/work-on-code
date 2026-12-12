@@ -1,20 +1,17 @@
-# golden-rule
+# work-on-code
 
-One lean, single-thread-first agent skill for production code under one rule: **every change leaves less technical debt
-than before.** Bypassed by AI judgment for POCs, throwaway spikes, or prototypes (no `.poc` file needed).
+Agent skills for building code under one rule: **every change leaves less technical debt than before.**
 
-- **Single-thread-first:** one warm thread owns read → plan → build → fix.
-- **Native independent review:** one fresh native subagent (zero implementation context) checks the diff against
-  `architecture.md` and `verdict-review.md`, outputting **`Verdict: debt reduced`** or **`Verdict: debt added`** +
-  concrete bugs to fix now and remaining debt filed as debt items (board.madworks.ai for board projects, else GitHub
-  `debt` issues). After posting its verdict, the reviewer fixes small mechanical items itself (`review-fix.md`).
-- **Zero gating hooks, zero review scripts, zero confirm loops:** deterministic checks (`bun run check`, `bun test`,
-  CI) are the hard gate.
-- **Cross-app telemetry:** `log.ts` appends owner-only JSONL to `~/.agents/work-on-code-runs.jsonl` with auto-detected
-  host app; `audit.py` summarizes bottlenecks and debt verdicts.
+- **`work-on-code`**: the entry point. Diagnoses the work's **size** (small, medium, big) and **risk** (normal,
+  strict), then routes to `sizes/<size>.md`. Saying "ship" runs the whole flow unattended (a big size asks two
+  questions first: how aggressively to batch PRs, and which models to use).
+- **`negative-technical-debt`**: the debt plan, one fresh independent reviewer (cross-provider when available), the
+  `## Debt verdict` (`debt reduced` or `debt added`, plus tracked debt items), and telemetry (`log.ts`, `audit.py`,
+  `review-rate.py`). Other workflows load it on its own.
+- Deterministic checks (the repo's check script, tests, CI) are the hard gate; no confirm loops.
 
 ```bash
 npx skills add eric-edouard/work-on-code -g
 ```
 
-Tests: `bun test`.
+Tests: `bun test`. `golden-rule` and `big-code-work` are rename stubs, removed after 19 Dec 2026.
